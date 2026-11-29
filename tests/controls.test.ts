@@ -135,13 +135,6 @@ describe("parseControlsBlock", () => {
     expect(parsed.text).toBe("Tune it live:");
   });
 
-  it("accepts the legacy carve-controls fence during migration", () => {
-    const raw = "```carve-controls\n" + body + "\n```";
-    const parsed = parseControlsBlock(raw);
-    expect(parsed.controls).not.toBeNull();
-    expect(parsed.text).toBe("");
-  });
-
   it("leaves invalid specs in place as plain text", () => {
     const raw = "```agent-controls\n{\"controls\": []}\n```";
     const parsed = parseControlsBlock(raw);

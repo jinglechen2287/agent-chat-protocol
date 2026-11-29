@@ -2,8 +2,6 @@ import * as z from "zod";
 //#region src/title-text.ts
 /** Widest a chat title gets, in UTF-16 units. */
 const CHAT_TITLE_MAX_LENGTH = 60;
-/** Widest an `overarchingTask` or `pivotCandidate` summary gets. */
-const CHAT_TITLE_TASK_MAX_LENGTH = 400;
 /** Recent messages a host sends as title context unless it says otherwise. */
 const CHAT_TITLE_RECENT_MESSAGE_LIMIT = 12;
 /**
@@ -40,7 +38,7 @@ function truncateChatTitle(title) {
 * Strip a wrapping markdown code fence, tolerating any info string
 * (```json, ```JSON, ```javascript), CRLF line endings, and a missing
 * newline before the closing fence. Internal: the generator uses it on model
-* output, and it is not part of the published surface.
+* output, and it is not exported from either entry.
 */
 function stripCodeFence(raw) {
 	return raw.trim().replace(/^```[^\n]*\r?\n?/, "").replace(/\r?\n?```$/, "").trim();
@@ -57,20 +55,6 @@ function normalizeChatTitle(raw) {
 	}
 	title = title.replace(/\s+/g, " ").replace(/[.!?]+$/, "").trim();
 	return title ? truncateChatTitle(title) : void 0;
-}
-/**
-* Bounds a task summary to {@link CHAT_TITLE_TASK_MAX_LENGTH}, collapsing
-* whitespace and reporting an empty one as absent. Exported because a host
-* that stores the generator's task state has to bound it the same way on the
-* way in — the prompt budgets against this length, so a host that invents its
-* own can quietly feed back more context than the generator planned for.
-*
-* @deprecated Only the per-turn `createChatTitleGenerator` keeps task state.
-*/
-function normalizeTaskSummary(raw) {
-	const summary = raw.trim().replace(/\s+/g, " ");
-	if (!summary) return void 0;
-	return truncateAt(summary, 400);
 }
 /** The title shown before (or instead of) a generated one: the first non-empty
 * line of the request, an image name, or a constant. */
@@ -99,49 +83,42 @@ function toChatTitleMessages(messages, limit = 12, project) {
 * Version of this event contract. Servers include it on `session_started` so
 * clients replaying buffered events across a deploy can detect skew.
 */
-const PROTOCOL_VERSION = 13;
+const PROTOCOL_VERSION = 14;
 /** True for the three events that end a turn's stream: `done`, `aborted`,
 * `error`. After one of these, no further events arrive for the turn. */
 function isTerminalEvent(ev) {
 	return ev.type === "done" || ev.type === "aborted" || ev.type === "error";
 }
-/**
-* Builds a sparse `thread_title` event: a non-empty string is stated, an
-* explicit `null` clears, and an empty or missing field is left off the event
-* — no statement, the client keeps what it has. Right for a server that
-* persists title state itself and only announces renames. A server whose
-* client owns the state needs {@link threadTitleSnapshotEvent} instead: a
-* sparse event would strand a dropped field on the client forever.
-*/
+/** Builds a `thread_title` event for a title the host has stored. */
 function threadTitleEvent(state) {
 	return {
 		type: "thread_title",
-		title: state.title,
-		...state.overarchingTask || state.overarchingTask === null ? { overarchingTask: state.overarchingTask } : {},
-		...state.pivotCandidate || state.pivotCandidate === null ? { pivotCandidate: state.pivotCandidate } : {}
+		title: state.title
 	};
 }
-/**
-* Builds the complete `thread_title` snapshot a server MUST emit when its
-* client owns the title state: both task fields are always present, a dropped
-* or empty one stated as an explicit `null` so the client clears it. Accepts
-* a `ChatTitleResult` directly.
-*/
-function threadTitleSnapshotEvent(state) {
-	return {
-		type: "thread_title",
-		title: state.title,
-		overarchingTask: state.overarchingTask || null,
-		pivotCandidate: state.pivotCandidate || null
-	};
-}
-//#endregion
-//#region src/block.ts
-/**
-* The steps every generative-UI block parser shares: find the first block,
-* decode its body, and cut it out of the surrounding prose. Internal: not
-* re-exported from either entry.
-*/
+/** Every fenced block the completed message lifts into its own event. */
+const BLOCK_KINDS = {
+	question: {
+		name: "agent-question",
+		json: true,
+		stream: "hide"
+	},
+	controls: {
+		name: "agent-controls",
+		json: true,
+		stream: "hide"
+	},
+	view: {
+		name: "agent-view",
+		json: true,
+		stream: "view"
+	},
+	html: {
+		name: "agent-html",
+		json: false,
+		stream: "html"
+	}
+};
 let encoder;
 /** Size of `text` in UTF-8 bytes, the unit every block ceiling is set in. The
 * encoder is made on first use, so importing the package doesn't need a global
@@ -176,7 +153,6 @@ function splitPatternFinder(open, rest) {
 		};
 	};
 }
-const FENCE = "```";
 /**
 * Where one line of a fenced block, its "\r" already stripped, closes the
 * block, or null when it doesn't. The completed parser and the streamer both
@@ -195,7 +171,7 @@ const FENCE = "```";
 * the block ends within the line.
 */
 function closingLine(line, json) {
-	if (line.trim() === FENCE) return {
+	if (line.trim() === "```") return {
 		bodyTail: "",
 		end: line.length
 	};
@@ -207,7 +183,7 @@ function closingLine(line, json) {
 			if (char === "\\") i += 1;
 			else if (char === "\"") inString = false;
 		} else if (char === "\"") inString = true;
-		else if (char === "`" && line.startsWith(FENCE, i)) {
+		else if (char === "`" && line.startsWith("```", i)) {
 			const after = i + 3;
 			return {
 				bodyTail: line.slice(0, i),
@@ -216,7 +192,7 @@ function closingLine(line, json) {
 		}
 	}
 	const trimmed = line.trimEnd();
-	if (inString && trimmed.endsWith(FENCE)) return {
+	if (inString && trimmed.endsWith("```")) return {
 		bodyTail: trimmed.slice(0, -3),
 		end: line.length
 	};
@@ -239,18 +215,17 @@ function isLineSpace(char) {
 	return char !== "\r" && char !== "\n" && /\s/.test(char);
 }
 /**
-* The finder for the first fenced block whose info string is exactly one of
-* `names` (trailing spaces allowed), so an ordinary ```json block never
-* matches. The opening fence starts a line, after optional spaces or tabs (an
-* indented list item), as the streamer requires too; a fence mentioned
-* mid-sentence stays prose. The block ends at the first line
+* The finder for the first block of `kind`: a fence whose info string is
+* exactly the kind's name (trailing spaces allowed), so an ordinary ```json
+* block never matches. The opening fence starts a line, after optional spaces
+* or tabs (an indented list item), as the streamer requires too; a fence
+* mentioned mid-sentence stays prose. The block ends at the first line
 * {@link closingLine} accepts, read one line at a time, so a ``` in the
 * middle of a line (a code fence inside a JSON string, a JS template literal)
 * never ends it early.
 */
-function fencedBlockFinder(names, json) {
-	const info = names.length === 1 ? names[0] : `(?:${names.join("|")})`;
-	const open = new RegExp("(^|\\n)([ \\t]*)```" + info + "[^\\S\\r\\n]*\\r?\\n", "g");
+function fencedBlockFinder(kind) {
+	const open = new RegExp("(^|\\n)([ \\t]*)```" + kind.name + "[^\\S\\r\\n]*\\r?\\n", "g");
 	return (raw) => {
 		open.lastIndex = 0;
 		const opening = open.exec(raw);
@@ -259,7 +234,7 @@ function fencedBlockFinder(names, json) {
 		for (let lineStart = bodyStart;;) {
 			const newline = raw.indexOf("\n", lineStart);
 			const lineEnd = newline === -1 ? raw.length : newline;
-			const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
+			const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), kind.json);
 			if (close) {
 				const lines = raw.slice(bodyStart, lineStart);
 				const body = close.bodyTail === "" ? lines.replace(/\r?\n$/, "") : lines + close.bodyTail;
@@ -306,8 +281,8 @@ function extractBlock(raw, find, decode) {
 //#endregion
 //#region src/guards.ts
 /**
-* Type guards and object helpers shared by the validators. Internal: not
-* re-exported from either entry.
+* Type guards, parsing helpers, and object helpers shared by the validators.
+* Internal: not re-exported from either entry.
 */
 /**
 * Whether `key` is an own property of `object`, so a lookup by an untrusted
@@ -330,9 +305,28 @@ function hasText(value) {
 function isNonEmptyString(value) {
 	return typeof value === "string" && value !== "";
 }
+/** A number other than NaN and the infinities. */
+function isFiniteNumber(value) {
+	return typeof value === "number" && Number.isFinite(value);
+}
 /** A non-negative safe integer: a message index, a count, a byte size. */
 function isIndex(value) {
 	return Number.isSafeInteger(value) && value >= 0;
+}
+/** An id an agent may give a control or a view component: a letter, then
+* letters, digits, `_` or `-`. */
+const ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
+/** `text` as JSON. A text that doesn't parse is reported apart from one that
+* parses to `null`. */
+function parseJson(text) {
+	try {
+		return {
+			ok: true,
+			value: JSON.parse(text)
+		};
+	} catch {
+		return { ok: false };
+	}
 }
 /**
 * A guard for one member of a string union. Taking a `Record` instead of a
@@ -353,88 +347,122 @@ function definedProps(props) {
 	return out;
 }
 //#endregion
-//#region src/prompt.ts
+//#region src/question.ts
 /**
-* The emit side of the generative-UI grammar: the prompt section that teaches
-* an agent when and how to end a message with an ```agent-question``` block.
-* Apps append it to their system prompt (Claude `--append-system-prompt`,
-* Codex `developerInstructions`) so the grammar survives long conversations
-* where early user messages get compacted away.
+* The structured clarifying-question block an agent can end a message with:
 *
-* Kept in this package alongside the parse-side (parseQuestionBlock) so the
-* two can't drift.
+*   ```agent-question
+*   {"question": "Which nav style?", "options": ["Sidebar", "Top bar"]}
+*   ```
 *
-* Controls emission guidance is app-specific — what the controls tune (CSS in
-* carve's case) is an app extension, so each app authors its own controls
-* prompt section, using {@link CONTROLS_BLOCK_NAME} as the fence and keeping
-* the core widget schema this package validates.
+* or, to ask several things at once, a list of them — each may set
+* `"multi": true` to take more than one option:
+*
+*   ```agent-question
+*   {"questions": [
+*     {"question": "Which nav style?", "options": ["Sidebar", "Top bar"]},
+*     {"question": "Which pages?", "options": ["Home", "Docs"], "multi": true}
+*   ]}
+*   ```
+*
+* When present and well-formed the block is lifted into a `QuestionSpec` and
+* stripped from the surrounding prose. A malformed block is left untouched as
+* plain text — showing the user a slightly raw message beats dropping it.
 */
-const QUESTION_BLOCK_NAME = "agent-question";
-const CONTROLS_BLOCK_NAME = "agent-controls";
-const VIEW_BLOCK_NAME = "agent-view";
-const HTML_BLOCK_NAME = "agent-html";
-/** Accepted by the parsers during migration; do not teach agents to emit. */
-const LEGACY_QUESTION_BLOCK_NAME = "carve-question";
-/** Accepted by the parsers during migration; do not teach agents to emit. */
-const LEGACY_CONTROLS_BLOCK_NAME = "carve-controls";
-/** Tells a turn with full access that limits set by earlier turns' modes are
-* over. A host only needs it on a conversation that has had a restricted turn. */
-const BUILD_PROMPT = "You are in Build mode: limits from earlier turns' modes no longer apply.";
-/** Teaches a plan-mode turn its output contract: research freely, change
-* nothing, and end the final message with a `<proposed_plan>` block that the
-* client lifts into a plan card (see plan.ts for the parse side).
-*
-* Written for headless turns on either provider. Claude runs it in the `plan`
-* permission mode, where a headless session has no approval channel behind
-* ExitPlanMode (without this contract the model hunts for it); Codex runs it
-* under a read-only sandbox policy. The prompt is what aligns both on one
-* plan-delivery channel. */
-const PLAN_PROMPT = [
-	"## Plan mode",
-	"",
-	"This turn produces a plan, not changes: treat every request, however imperative, as a request to plan the work.",
-	"",
-	"Read, search, and run non-mutating commands to make the plan accurate. Explore before asking; ask only what exploration can't answer. Don't edit files, apply patches, or run formatters or codegen.",
-	"",
-	"Don't call ExitPlanMode, since nothing is behind it, and don't write the plan to a file.",
-	"",
-	"When nothing is left for the implementer to decide, end your final message with one block, each tag on its own line and markdown inside:",
-	"",
-	"<proposed_plan>",
-	"# Clear title",
-	"",
-	"Brief summary, the concrete changes (files, interfaces, code where it helps), how to verify, and any assumptions you chose.",
-	"</proposed_plan>",
-	"",
-	"Don't ask \"should I proceed?\" afterwards; the client offers to implement it."
-].join("\n");
-/** Teaches a chat-mode turn its contract: it can read, search, and run commands
-* but not edit files. The host enforces that: a Claude host with a tool guard on
-* the file tools and an OS sandbox on the shell, Codex with a read-only turn
-* sandbox. It uses the question block, so a host sends {@link QUESTION_PROMPT}
-* too. No parse side exists: the reply is ordinary assistant text. */
-const CHAT_PROMPT = [
-	"## Chat mode",
-	"",
-	"You can read, search, and run commands, but not edit files by any route: file tools, shell, or MCP.",
-	"",
-	"If an action is blocked, don't work around it: ask with a question block whose approve option names the exact action."
-].join("\n");
-/** Teaches the clarifying-question block. Framework- and DOM-agnostic. */
-const QUESTION_PROMPT = [
-	"- If the request is genuinely ambiguous (multiple reasonable interpretations), ask instead of guessing, and don't make edits that turn. Otherwise apply the change directly.",
-	"- When a clarifying question has a small, fixed set of answers, end your message with a question block so the user can answer in one click:",
-	`  \`\`\`${QUESTION_BLOCK_NAME}`,
-	"  {\"question\": \"Short question?\", \"options\": [\"First choice\", \"Second choice\"]}",
-	"  ```",
-	"  The user's pick (or a typed reply) arrives as the next message.",
-	"- When you need several answers, ask them all in one block rather than one per turn, and add `\"multi\": true` to a question that takes more than one pick:",
-	`  \`\`\`${QUESTION_BLOCK_NAME}`,
-	"  {\"questions\": [{\"question\": \"First question?\", \"options\": [\"A\", \"B\"]}, {\"question\": \"Second question?\", \"options\": [\"C\", \"D\", \"E\"], \"multi\": true}]}",
-	"  ```",
-	"  The user can also type their own answer to any question. The answers arrive together as the next message, one numbered line per question, such as `1. First question? → A`, with `(skipped)` for one they left.",
-	"- Emit at most one block, as the very last thing in the message, with 1–6 short option labels per question. If an answer isn't a small fixed set of choices, just ask in plain text."
-].join("\n");
+/** Upper bound on rendered option chips — the agent is asked for 2–6; this is
+* a defensive ceiling so a runaway block can't flood the client. */
+const MAX_OPTIONS = 8;
+/** Defensive length ceilings against a runaway block, not a style rule: an option that explains itself in a sentence or two still renders, since cards wrap long labels. Over-length questions invalidate the block; over-length options are skipped. */
+const MAX_QUESTION_LENGTH = 500;
+const MAX_OPTION_LENGTH = 500;
+const findBlock$4 = fencedBlockFinder(BLOCK_KINDS.question);
+function parseQuestionBlock(raw) {
+	const { text, value } = extractBlock(raw, findBlock$4, parseBlockBody);
+	return {
+		text,
+		question: value
+	};
+}
+function parseBlockBody(body) {
+	const parsed = parseJson(body.trim());
+	if (!parsed.ok || !isRecord(parsed.value)) return null;
+	const obj = parsed.value;
+	const items = validateQuestionList("questions" in obj ? obj.questions : [obj]);
+	if (!items) return null;
+	const [first, ...rest] = items;
+	return rest.length > 0 || first.multi === true ? {
+		...first,
+		questions: items
+	} : first;
+}
+/**
+* A form's questions: a non-empty array, every entry a valid question. Any bad
+* question spoils the list: dropping one silently would leave the agent
+* waiting on an answer the user was never asked for. Shared with the wire
+* decoder, so a question event obeys the rules its block did.
+*/
+function validateQuestionList(value) {
+	if (!Array.isArray(value) || value.length === 0) return null;
+	const items = [];
+	for (const entry of value) {
+		const item = validateQuestionItem(entry);
+		if (!item) return null;
+		items.push(item);
+	}
+	return items;
+}
+/**
+* One question, trimmed and bounded: a non-empty question of at most
+* {@link MAX_QUESTION_LENGTH}, at least one option, unique options after
+* trimming, at most {@link MAX_OPTIONS}, and a boolean `multi` when set.
+* Non-string, blank and over-length options are skipped. Shared with the wire
+* decoder.
+*/
+function validateQuestionItem(entry) {
+	if (!isRecord(entry)) return null;
+	const obj = entry;
+	if (typeof obj.question !== "string") return null;
+	const question = obj.question.trim();
+	if (!question || question.length > MAX_QUESTION_LENGTH) return null;
+	if (obj.multi !== void 0 && typeof obj.multi !== "boolean") return null;
+	if (!Array.isArray(obj.options)) return null;
+	const options = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const opt of obj.options) {
+		if (typeof opt !== "string") continue;
+		const trimmed = opt.trim();
+		if (trimmed && trimmed.length <= MAX_OPTION_LENGTH && !seen.has(trimmed)) {
+			seen.add(trimmed);
+			options.push(trimmed);
+		}
+		if (options.length >= MAX_OPTIONS) break;
+	}
+	if (options.length < 1) return null;
+	return obj.multi === true ? {
+		question,
+		options,
+		multi: true
+	} : {
+		question,
+		options
+	};
+}
+/** Text on one line: line breaks and runs of spaces become one space. */
+function oneLine(text) {
+	return text.replace(/\s+/g, " ").trim();
+}
+/**
+* A form card's reply, as the next user turn: one numbered line per question,
+* `1. Question → Answer`, several answers joined by `; `, and `(skipped)` for
+* a question left unanswered. `answers[i]` holds question `i`'s picked labels
+* and any typed text; blank ones are dropped.
+*/
+function formatQuestionAnswers(items, answers) {
+	return items.map((item, index) => {
+		const picked = (answers[index] ?? []).map(oneLine).filter(Boolean);
+		return `${index + 1}. ${oneLine(item.question)} → ${picked.length > 0 ? picked.join("; ") : "(skipped)"}`;
+	}).join("\n");
+}
 //#endregion
 //#region src/controls.ts
 /**
@@ -451,8 +479,6 @@ const QUESTION_PROMPT = [
 * `mapEvent` option of `consumeSseResponse`) lifts into a richer spec. A
 * client that doesn't understand an extension renders the widgets and the
 * Apply round-trip and ignores the rest.
-*
-* The legacy `carve-controls` fence is accepted during migration.
 */
 /** Defensive ceilings — the agent is asked for less; a runaway block should
 * degrade to plain text rather than flood the client. */
@@ -460,7 +486,6 @@ const MAX_CONTROLS = 12;
 const MAX_SELECT_OPTIONS = 12;
 const MAX_LABEL_LENGTH = 40;
 const MAX_TITLE_LENGTH = 60;
-const ID_RE$1 = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 /**
 * Validates an unknown JSON value into the core ControlsSpec. Any violation
 * returns null — malformed blocks are left in the message as plain text.
@@ -494,28 +519,22 @@ function validateControls(value) {
 function validateControl(value) {
 	if (!isRecord(value)) return null;
 	const obj = value;
-	if (typeof obj.id !== "string" || !ID_RE$1.test(obj.id)) return null;
+	if (typeof obj.id !== "string" || !ID_PATTERN.test(obj.id)) return null;
 	if (typeof obj.label !== "string") return null;
 	const label = obj.label.trim();
 	if (!label || label.length > MAX_LABEL_LENGTH) return null;
 	switch (obj.type) {
 		case "slider": {
 			const { min, max, step, value: initial } = obj;
-			if (typeof min !== "number" || !Number.isFinite(min)) return null;
-			if (typeof max !== "number" || !Number.isFinite(max)) return null;
-			if (min >= max) return null;
-			let stepOut;
-			if (step !== void 0) {
-				if (typeof step !== "number" || !Number.isFinite(step) || step <= 0) return null;
-				stepOut = step;
-			}
+			if (!isFiniteNumber(min) || !isFiniteNumber(max) || min >= max) return null;
+			if (step !== void 0 && (!isFiniteNumber(step) || step <= 0)) return null;
 			let unit;
 			if (obj.unit !== void 0) {
 				if (typeof obj.unit !== "string") return null;
 				const trimmed = obj.unit.trim();
 				if (trimmed) unit = trimmed;
 			}
-			if (typeof initial !== "number" || !Number.isFinite(initial)) return null;
+			if (!isFiniteNumber(initial)) return null;
 			const clamped = Math.min(max, Math.max(min, initial));
 			return {
 				id: obj.id,
@@ -524,7 +543,7 @@ function validateControl(value) {
 				min,
 				max,
 				...definedProps({
-					step: stepOut,
+					step,
 					unit
 				}),
 				value: clamped
@@ -582,16 +601,11 @@ function valuesEqual(a, b) {
 	}
 	return true;
 }
-const findBlock$4 = fencedBlockFinder([CONTROLS_BLOCK_NAME, LEGACY_CONTROLS_BLOCK_NAME], true);
+const findBlock$3 = fencedBlockFinder(BLOCK_KINDS.controls);
 function parseControlsBlock(raw, validate = validateControls) {
-	const { text, value } = extractBlock(raw, findBlock$4, (body) => {
-		let parsed;
-		try {
-			parsed = JSON.parse(body.trim());
-		} catch {
-			return null;
-		}
-		return validate(parsed);
+	const { text, value } = extractBlock(raw, findBlock$3, (body) => {
+		const parsed = parseJson(body.trim());
+		return parsed.ok ? validate(parsed.value) : null;
 	});
 	return {
 		text,
@@ -617,10 +631,9 @@ function parseControlsBlock(raw, validate = validateControls) {
 * repeat, cyclic, dangling, or too-deep references are pruned rather than
 * failing the view.
 */
-const ID_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 /** Client-local state variables: `$region`, `$granularity`. */
 const BIND_RE = /^\$[a-zA-Z][a-zA-Z0-9_]*$/;
-const id = z.string().regex(ID_RE).max(40);
+const id = z.string().regex(ID_PATTERN).max(40);
 /** A child reference: the same shape as the id it points at. */
 const ref = id;
 const bind = z.string().regex(BIND_RE);
@@ -999,20 +1012,7 @@ function validateViewSpec(value) {
 	visit(root, 1);
 	return { components: ordered };
 }
-const findBlock$3 = fencedBlockFinder([VIEW_BLOCK_NAME], true);
-/** One block line as JSON. A line that doesn't parse is reported apart from
-* one that parses to `null`, since only parsed values count toward
-* {@link MAX_VALIDATED_ENTRIES}. */
-function parseJsonLine(line) {
-	try {
-		return {
-			ok: true,
-			value: JSON.parse(line)
-		};
-	} catch {
-		return { ok: false };
-	}
-}
+const findBlock$2 = fencedBlockFinder(BLOCK_KINDS.view);
 /**
 * Extracts the first ```agent-view``` block: one JSON component per line.
 * Malformed or unknown lines are skipped; a block with no valid root (or one
@@ -1020,13 +1020,13 @@ function parseJsonLine(line) {
 * malformed controls block.
 */
 function parseViewBlock(raw) {
-	const { text, value } = extractBlock(raw, findBlock$3, (body) => {
+	const { text, value } = extractBlock(raw, findBlock$2, (body) => {
 		if (utf8Length(body) > MAX_BLOCK_BYTES) return null;
 		const components = [];
 		for (const line of body.split(/\r?\n/)) {
 			const trimmed = line.trim();
 			if (!trimmed) continue;
-			const parsed = parseJsonLine(trimmed);
+			const parsed = parseJson(trimmed);
 			if (parsed.ok) components.push(parsed.value);
 		}
 		return validateViewSpec({ components });
@@ -1043,7 +1043,7 @@ function parseViewBlock(raw) {
 const VIEW_PROMPT = [
 	"- This conversation is in visualization mode: the user has explicitly asked for visual replies. Default to answering with a view, not only for formal reports — reach for one whenever the reply contains numbers, comparisons, trends, rankings, prices, options, steps, or entities with attributes. If you are about to write a paragraph carrying three or more figures, put them in components instead; even a single key number deserves a Stat or Callout. Plain prose alone is right only when there is genuinely nothing to structure (a yes/no, a pure opinion).",
 	"- Lead with a sentence or two of prose when context helps, then end the message with the view block (at most one per message):",
-	"  ```agent-view",
+	"  ```" + BLOCK_KINDS.view.name,
 	"  {\"id\":\"root\",\"type\":\"Section\",\"title\":\"Weekly usage\",\"children\":[\"kpis\",\"detail\"]}",
 	"  {\"id\":\"kpis\",\"type\":\"Grid\",\"children\":[\"s1\",\"s2\"]}",
 	"  {\"id\":\"s1\",\"type\":\"Stat\",\"label\":\"Turns\",\"value\":\"482\",\"trend\":\"up\"}",
@@ -1056,113 +1056,6 @@ const VIEW_PROMPT = [
 	"- Catalog:",
 	...Object.entries(VIEW_CATALOG).map(([name, entry]) => `  - ${name}: ${entry.prompt.replace(`${name} `, "")}`)
 ].join("\n");
-//#endregion
-//#region src/question.ts
-/**
-* The structured clarifying-question block an agent can end a message with:
-*
-*   ```agent-question
-*   {"question": "Which nav style?", "options": ["Sidebar", "Top bar"]}
-*   ```
-*
-* or, to ask several things at once, a list of them — each may set
-* `"multi": true` to take more than one option:
-*
-*   ```agent-question
-*   {"questions": [
-*     {"question": "Which nav style?", "options": ["Sidebar", "Top bar"]},
-*     {"question": "Which pages?", "options": ["Home", "Docs"], "multi": true}
-*   ]}
-*   ```
-*
-* When present and well-formed the block is lifted into a `QuestionSpec` and
-* stripped from the surrounding prose. A malformed block is left untouched as
-* plain text — showing the user a slightly raw message beats dropping it.
-*
-* The legacy `carve-question` fence is accepted during migration.
-*/
-/** Upper bound on rendered option chips — the agent is asked for 2–6; this is
-* a defensive ceiling so a runaway block can't flood the client. */
-const MAX_OPTIONS = 8;
-/** Defensive length ceilings against a runaway block, not a style rule: an option that explains itself in a sentence or two still renders, since cards wrap long labels. Over-length questions invalidate the block; over-length options are skipped. */
-const MAX_QUESTION_LENGTH = 500;
-const MAX_OPTION_LENGTH = 500;
-const findBlock$2 = fencedBlockFinder([QUESTION_BLOCK_NAME, LEGACY_QUESTION_BLOCK_NAME], true);
-function parseQuestionBlock(raw) {
-	const { text, value } = extractBlock(raw, findBlock$2, parseBlockBody);
-	return {
-		text,
-		question: value
-	};
-}
-function parseBlockBody(body) {
-	let parsed;
-	try {
-		parsed = JSON.parse(body.trim());
-	} catch {
-		return null;
-	}
-	if (!isRecord(parsed)) return null;
-	const obj = parsed;
-	const raw = "questions" in obj ? obj.questions : [obj];
-	if (!Array.isArray(raw) || raw.length === 0) return null;
-	const items = [];
-	for (const entry of raw) {
-		const item = parseItem(entry);
-		if (!item) return null;
-		items.push(item);
-	}
-	const [first, ...rest] = items;
-	return rest.length > 0 || first.multi === true ? {
-		...first,
-		questions: items
-	} : first;
-}
-function parseItem(entry) {
-	if (!isRecord(entry)) return null;
-	const obj = entry;
-	if (typeof obj.question !== "string") return null;
-	const question = obj.question.trim();
-	if (!question || question.length > MAX_QUESTION_LENGTH) return null;
-	if (obj.multi !== void 0 && typeof obj.multi !== "boolean") return null;
-	if (!Array.isArray(obj.options)) return null;
-	const options = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const opt of obj.options) {
-		if (typeof opt !== "string") continue;
-		const trimmed = opt.trim();
-		if (trimmed && trimmed.length <= MAX_OPTION_LENGTH && !seen.has(trimmed)) {
-			seen.add(trimmed);
-			options.push(trimmed);
-		}
-		if (options.length >= MAX_OPTIONS) break;
-	}
-	if (options.length < 1) return null;
-	return obj.multi === true ? {
-		question,
-		options,
-		multi: true
-	} : {
-		question,
-		options
-	};
-}
-/** Text on one line: line breaks and runs of spaces become one space. */
-function oneLine(text) {
-	return text.replace(/\s+/g, " ").trim();
-}
-/**
-* A form card's reply, as the next user turn: one numbered line per question,
-* `1. Question → Answer`, several answers joined by `; `, and `(skipped)` for
-* a question left unanswered. `answers[i]` holds question `i`'s picked labels
-* and any typed text; blank ones are dropped.
-*/
-function formatQuestionAnswers(items, answers) {
-	return items.map((item, index) => {
-		const picked = (answers[index] ?? []).map(oneLine).filter(Boolean);
-		return `${index + 1}. ${oneLine(item.question)} → ${picked.length > 0 ? picked.join("; ") : "(skipped)"}`;
-	}).join("\n");
-}
 //#endregion
 //#region src/plan.ts
 /**
@@ -1260,7 +1153,7 @@ function parseHtmlFrameMessage(data) {
 	if (type === "agent-html:ready") return { type };
 	if (type === "agent-html:height") {
 		const { height } = data;
-		if (typeof height !== "number" || !Number.isFinite(height) || height < 0) return null;
+		if (!isFiniteNumber(height) || height < 0) return null;
 		return {
 			type,
 			height
@@ -1280,7 +1173,7 @@ function parseHtmlFrameMessage(data) {
 * on its own line (optional surrounding whitespace) so backticks inside the
 * document, a JS template literal or a ```js example line, cannot end the
 * block early. */
-const findBlock = fencedBlockFinder([HTML_BLOCK_NAME], false);
+const findBlock = fencedBlockFinder(BLOCK_KINDS.html);
 /**
 * Extracts the first ```agent-html``` block. An empty or oversized block is
 * left in the prose as plain text, exactly like a rootless view block.
@@ -1296,6 +1189,6 @@ function parseHtmlBlock(raw) {
 	};
 }
 //#endregion
-export { isIndex as A, CHAT_TITLE_MAX_LENGTH as B, PLAN_PROMPT as C, definedProps as D, VIEW_BLOCK_NAME as E, fenceInfo as F, normalizeTaskSummary as G, CHAT_TITLE_TASK_MAX_LENGTH as H, PROTOCOL_VERSION as I, truncateChatTitle as J, stripCodeFence as K, isTerminalEvent as L, isRecord as M, memberOf as N, hasOwn as O, closingLine as P, threadTitleEvent as R, LEGACY_QUESTION_BLOCK_NAME as S, QUESTION_PROMPT as T, fallbackChatTitle as U, CHAT_TITLE_RECENT_MESSAGE_LIMIT as V, normalizeChatTitle as W, BUILD_PROMPT as _, formatQuestionAnswers as a, HTML_BLOCK_NAME as b, VIEW_PROMPT as c, validateViewComponent as d, validateViewSpec as f, valuesEqual as g, validateControls as h, parseProposedPlan as i, isNonEmptyString as j, hasText as k, parseJsonLine as l, parseControlsBlock as m, parseHtmlBlock as n, parseQuestionBlock as o, initialControlValues as p, toChatTitleMessages as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, parseViewBlock as u, CHAT_PROMPT as v, QUESTION_BLOCK_NAME as w, LEGACY_CONTROLS_BLOCK_NAME as x, CONTROLS_BLOCK_NAME as y, threadTitleSnapshotEvent as z };
+export { PROTOCOL_VERSION as A, isNonEmptyString as C, BLOCK_KINDS as D, parseJson as E, fallbackChatTitle as F, normalizeChatTitle as I, stripCodeFence as L, threadTitleEvent as M, CHAT_TITLE_MAX_LENGTH as N, closingLine as O, CHAT_TITLE_RECENT_MESSAGE_LIMIT as P, toChatTitleMessages as R, isIndex as S, memberOf as T, validateQuestionList as _, VIEW_CATALOG as a, hasText as b, validateViewComponent as c, parseControlsBlock as d, validateControls as f, validateQuestionItem as g, parseQuestionBlock as h, parseProposedPlan as i, isTerminalEvent as j, fenceInfo as k, validateViewSpec as l, formatQuestionAnswers as m, parseHtmlBlock as n, VIEW_PROMPT as o, valuesEqual as p, parseHtmlFrameMessage as r, parseViewBlock as s, HTML_SEND_MAX as t, initialControlValues as u, definedProps as v, isRecord as w, isFiniteNumber as x, hasOwn as y, truncateChatTitle as z };
 
-//# sourceMappingURL=html-C8Ij8xzM.js.map
+//# sourceMappingURL=html-Cn6EQSyE.js.map

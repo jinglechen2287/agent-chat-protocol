@@ -24,19 +24,13 @@ export { toolCallDetails, toolTaskMetadata } from "./tool-details";
 
 export {
   CHAT_TITLE_MODELS,
-  createChatTitleGenerator,
+  createThreadTitleGenerator,
   type ChatTitleGeneratorOptions,
-  type ChatTitleInput,
   type ChatTitleProvider,
-  type ChatTitleResult,
   type ChatTitleRunner,
   type ChatTitleRunRequest,
   type ChatTitleRunResult,
   type ChatTitleSource,
-} from "./title";
-
-export {
-  createThreadTitleGenerator,
   type ThreadTitleRequest,
   type ThreadTitleResult,
 } from "./thread-title";
@@ -47,18 +41,12 @@ export {
 export {
   CHAT_TITLE_MAX_LENGTH,
   CHAT_TITLE_RECENT_MESSAGE_LIMIT,
-  CHAT_TITLE_TASK_MAX_LENGTH,
   fallbackChatTitle,
   normalizeChatTitle,
-  normalizeTaskSummary,
   toChatTitleMessages,
   truncateChatTitle,
   type ChatTitleMessage,
 } from "../title-text";
 
 /** Emit-side event helpers, client-safe on the package root as well. */
-export {
-  threadTitleEvent,
-  threadTitleSnapshotEvent,
-  type ThreadTitleEvent,
-} from "../events";
+export { threadTitleEvent, type ThreadTitleEvent } from "../events";

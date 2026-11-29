@@ -1,6 +1,6 @@
 /**
- * Type guards and object helpers shared by the validators. Internal: not
- * re-exported from either entry.
+ * Type guards, parsing helpers, and object helpers shared by the validators.
+ * Internal: not re-exported from either entry.
  */
 
 /**
@@ -28,9 +28,28 @@ export function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
+/** A number other than NaN and the infinities. */
+export function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 /** A non-negative safe integer: a message index, a count, a byte size. */
 export function isIndex(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+/** An id an agent may give a control or a view component: a letter, then
+ * letters, digits, `_` or `-`. */
+export const ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
+
+/** `text` as JSON. A text that doesn't parse is reported apart from one that
+ * parses to `null`. */
+export function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
 }
 
 /**

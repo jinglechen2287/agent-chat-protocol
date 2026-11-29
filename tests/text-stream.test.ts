@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatStreamEvent } from "../src/index";
 import { createChatEventBridge } from "../src/server/index";
+import { BLOCK_KINDS } from "../src/block";
 
 /** What a client rebuilds from one message's fragments: the prose, the html
  * scratch document, and the streamed view components, in order. */
@@ -123,4 +124,16 @@ describe("streamed view records are trimmed like completed ones", () => {
       { id: "b", type: "Text", value: "b" },
     ]);
   });
+});
+
+describe("the block table drives the streamer", () => {
+  const record = '{"id":"root","type":"Divider"}';
+  for (const kind of Object.values(BLOCK_KINDS)) {
+    it(`streams a ${kind.name} block by its "${kind.stream}" rule`, () => {
+      const out = streamed(["Intro\n", "```" + kind.name + "\n", record + "\n", "```\n", "after\n"]);
+      expect(out.text).toBe("Intro\n");
+      expect(out.views).toEqual(kind.stream === "view" ? [{ id: "root", type: "Divider" }] : []);
+      expect(out.html).toBe(kind.stream === "html" ? record + "\n" : "");
+    });
+  }
 });

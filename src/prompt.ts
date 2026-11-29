@@ -14,14 +14,12 @@
  * the core widget schema this package validates.
  */
 
-export const QUESTION_BLOCK_NAME = "agent-question";
-export const CONTROLS_BLOCK_NAME = "agent-controls";
-export const VIEW_BLOCK_NAME = "agent-view";
-export const HTML_BLOCK_NAME = "agent-html";
-/** Accepted by the parsers during migration; do not teach agents to emit. */
-export const LEGACY_QUESTION_BLOCK_NAME = "carve-question";
-/** Accepted by the parsers during migration; do not teach agents to emit. */
-export const LEGACY_CONTROLS_BLOCK_NAME = "carve-controls";
+import { BLOCK_KINDS } from "./block";
+
+export const QUESTION_BLOCK_NAME = BLOCK_KINDS.question.name;
+export const CONTROLS_BLOCK_NAME = BLOCK_KINDS.controls.name;
+export const VIEW_BLOCK_NAME = BLOCK_KINDS.view.name;
+export const HTML_BLOCK_NAME = BLOCK_KINDS.html.name;
 
 /** Tells a turn with full access that limits set by earlier turns' modes are
  * over. A host only needs it on a conversation that has had a restricted turn. */

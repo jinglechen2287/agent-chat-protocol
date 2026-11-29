@@ -1,29 +1,68 @@
-// Namespace import: see title.ts for why the star form is used.
+/**
+ * The thread-title generator: names a thread once from its first request and
+ * refreshes the name only when the host asks. It never starts a process: the
+ * host injects the runner.
+ */
+// Namespace import: zod's entry re-exports `z` as a named binding in a way
+// vitest's ESM/CJS interop resolves to undefined; the star form is stable
+// under both bun and vitest.
 import * as z from "zod";
 import {
   CHAT_TITLE_MAX_LENGTH,
   fallbackChatTitle,
   normalizeChatTitle,
   type ChatTitleMessage,
-} from "../title-text.js";
-import {
-  CHAT_TITLE_MODELS,
-  type ChatTitleGeneratorOptions,
-  type ChatTitleProvider,
-  type ChatTitleSource,
-} from "./title.js";
+} from "../title-text";
 import {
   attachmentList,
   boundRecentMessages,
   decodePromptData,
-  DEFAULT_TITLE_MAX_INPUT_CHARS,
-  DEFAULT_TITLE_TIMEOUT_MS,
   escapeBounded,
   parseJsonObject,
-  runTitleModel,
   section,
   UNTRUSTED_SECTIONS_RULE,
-} from "./title-prompt.js";
+} from "./title-prompt";
+
+/** The model each provider's title runs use. */
+export const CHAT_TITLE_MODELS = {
+  claude: "haiku",
+  codex: "gpt-5.6-luna",
+} as const;
+
+export type ChatTitleProvider = keyof typeof CHAT_TITLE_MODELS;
+export type ChatTitleSource = "model" | "fallback";
+
+/** What the generator asks the host's runner to do: one low-effort,
+ * isolated run of `model` on `prompt`. */
+export interface ChatTitleRunRequest {
+  provider: ChatTitleProvider;
+  prompt: string;
+  model: string;
+  effort: "low";
+  isolated: true;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export interface ChatTitleRunResult {
+  text: string;
+  exitCode: number;
+}
+
+export type ChatTitleRunner = (
+  request: ChatTitleRunRequest,
+) => Promise<ChatTitleRunResult>;
+
+export interface ChatTitleGeneratorOptions {
+  run: ChatTitleRunner;
+  /** Wall-clock limit for one run. Default 10 seconds. */
+  timeoutMs?: number;
+  /** Budget for the untrusted text a prompt carries. Default 4,000 chars. */
+  maxInputChars?: number;
+}
+
+const DEFAULT_TITLE_TIMEOUT_MS = 10_000;
+const DEFAULT_TITLE_MAX_INPUT_CHARS = 4_000;
 
 /**
  * One title request. A host names a thread once from its first request
@@ -65,7 +104,6 @@ export interface ThreadTitleResult {
   needsRefinement: boolean;
   source: ChatTitleSource;
 }
-
 
 // Non-strict: zod strips unknown keys, so a harmless extra key does not
 // reject an otherwise valid title.
@@ -186,9 +224,10 @@ function parseTitle(raw: string, request: ThreadTitleRequest): ThreadTitleResult
 /**
  * Builds the thread-title generator. It keeps no state: the host decides when
  * to call it (once per thread, plus an optional refinement) and persists the
- * title itself. Failure never throws — it returns the current title, or the
- * first-line fallback, with `source: "fallback"` — except cancellation via
- * `signal`, which propagates.
+ * title itself. Failure never throws: a non-zero exit, an answer that doesn't
+ * parse, or any error (building the prompt included) returns the current
+ * title, or the first-line fallback, with `source: "fallback"`. Cancellation
+ * via `signal` is the exception, and propagates.
  */
 export function createThreadTitleGenerator(
   options: ChatTitleGeneratorOptions,
@@ -197,24 +236,34 @@ export function createThreadTitleGenerator(
   const maxInputChars = options.maxInputChars ?? DEFAULT_TITLE_MAX_INPUT_CHARS;
   const fallbackFor = (request: ThreadTitleRequest): ThreadTitleResult => ({
     title: request.mode === "update"
-      ? request.currentTitle.trim() || fallbackChatTitle(request.firstPrompt, request.attachmentNames ?? [])
-      : fallbackChatTitle(request.prompt, request.attachmentNames ?? []),
+      ? request.currentTitle.trim() || fallbackChatTitle(request.firstPrompt, request.attachmentNames)
+      : fallbackChatTitle(request.prompt, request.attachmentNames),
     needsRefinement: false,
     source: "fallback",
   });
-  return (request) =>
-    runTitleModel(
-      options,
-      timeoutMs,
-      () => ({
+  return async (request) => {
+    let signal: AbortSignal | undefined;
+    try {
+      // Read inside the guard: a request that fails to read falls back too.
+      signal = request.signal;
+      const prompt = request.mode === "update"
+        ? updatePrompt(request, maxInputChars)
+        : initialPrompt(request, maxInputChars);
+      // Called as a method: a host's runner may read `this`.
+      const result = await options.run({
         provider: request.provider,
+        prompt,
         model: CHAT_TITLE_MODELS[request.provider],
-        prompt: request.mode === "update"
-          ? updatePrompt(request, maxInputChars)
-          : initialPrompt(request, maxInputChars),
-        signal: request.signal,
-      }),
-      (text) => parseTitle(text, request),
-      () => fallbackFor(request),
-    );
+        effort: "low",
+        isolated: true,
+        timeoutMs,
+        ...(signal ? { signal } : {}),
+      });
+      const generated = result.exitCode === 0 ? parseTitle(result.text, request) : undefined;
+      return generated ?? fallbackFor(request);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return fallbackFor(request);
+    }
+  };
 }

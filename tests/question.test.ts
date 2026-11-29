@@ -20,16 +20,6 @@ describe("parseQuestionBlock", () => {
     expect(parsed.text).toBe("I can do this two ways.");
   });
 
-  it("accepts the legacy carve-question fence during migration", () => {
-    const raw = block(
-      "carve-question",
-      '{"question": "Which?", "options": ["A", "B"]}',
-    );
-    const parsed = parseQuestionBlock(raw);
-    expect(parsed.question).toEqual({ question: "Which?", options: ["A", "B"] });
-    expect(parsed.text).toBe("");
-  });
-
   it("ignores plain json fences", () => {
     const raw = block("json", '{"question": "Which?", "options": ["A", "B"]}');
     const parsed = parseQuestionBlock(raw);

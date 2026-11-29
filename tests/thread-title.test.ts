@@ -252,6 +252,15 @@ describe("thread title generation", () => {
     expect(promptOf(run)).not.toContain("p".repeat(501));
   });
 
+  it("strips a split escape entity at the truncation boundary", async () => {
+    const run = runner('{"title":"Fix tags"}');
+    const generate = createThreadTitleGenerator({ run, maxInputChars: 20 });
+
+    await generate({ ...initial, prompt: `${"x".repeat(18)}&y` });
+
+    expect(promptOf(run).match(/<request>\n([\s\S]*?)\n<\/request>/)?.[1]).toBe("x".repeat(18));
+  });
+
   it("salvages a fenced or prose-wrapped reply and decodes escaped entities", async () => {
     const fenced = createThreadTitleGenerator({
       run: runner('```json\n{"title":"Fix &lt;Modal&gt; focus trap"}\n```'),

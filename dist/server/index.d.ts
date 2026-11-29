@@ -1,4 +1,4 @@
-import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as fallbackChatTitle, K as CHAT_TITLE_TASK_MAX_LENGTH, Q as truncateChatTitle, W as CHAT_TITLE_MAX_LENGTH, X as normalizeTaskSummary, Y as normalizeChatTitle, Z as toChatTitleMessages, _ as ToolTaskMetadata, b as threadTitleSnapshotEvent, h as ToolCallDetail, j as ControlsSpec, m as ThreadTitleEvent, o as ChatStreamEvent, q as ChatTitleMessage, y as threadTitleEvent } from "../events-CAedMSxy.js";
+import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as normalizeChatTitle, K as ChatTitleMessage, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, b as threadTitleEvent, g as ToolCallDetail, h as ThreadTitleEvent, j as ControlsSpec, q as fallbackChatTitle, s as ChatStreamEvent, v as ToolTaskMetadata } from "../events-BrTrEd9A.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/bridge.d.ts
 interface ChatEventBridgeOptions {
@@ -39,25 +39,13 @@ declare function createChatEventBridge(emit: (ev: ChatStreamEvent) => void, opti
 //#endregion
 //#region src/server/task-store.d.ts
 interface TurnTask {
-  id: string;
-  /** Every event pushed so far, in order — the replay buffer. */
-  events: ChatStreamEvent[];
-  /** In-progress assistant text keyed by message index. Deliberately outside
-   * the replay buffer: a fragment per token would make every reattach replay
-   * thousands of frames to rebuild text the completed message supersedes.
-   * An entry is dropped once that message's `assistant_text` is buffered. */
-  partials: Map<number, string>;
-  /** In-progress view components keyed by message index, same lifecycle as
-   * `partials`: live-only scratch the completed `view` event supersedes. */
-  viewPartials: Map<number, AssistantViewLine[]>;
-  /** In-progress html accumulated per message index, same lifecycle as
-   * `partials`: live-only scratch the completed `html` event supersedes. */
-  htmlPartials: Map<number, string>;
-  done: boolean;
+  readonly id: string;
+  /** Every buffered event so far, in order: the replay buffer. Fragments
+   * never enter it (see {@link TaskStore.push}). Read it; don't mutate it. */
+  readonly events: ChatStreamEvent[];
+  readonly done: boolean;
   /** Abort this to cancel the underlying run (wire it into the runner). */
-  abort: AbortController;
-  subscribers: Set<(ev: ChatStreamEvent) => void>;
-  cleanupTimer?: ReturnType<typeof setTimeout>;
+  readonly abort: AbortController;
 }
 interface TaskStoreOptions {
   /** How long a completed task stays reattachable. Default 5 minutes. */
@@ -67,42 +55,31 @@ interface CompleteOptions {
   /** Overrides the store-level TTL for this task. */
   ttlMs?: number;
 }
-type AssistantTextDelta = Extract<ChatStreamEvent, {
-  type: "assistant_text_delta";
-}>;
-type AssistantViewLine = Extract<ChatStreamEvent, {
-  type: "view_line";
-}>;
-type AssistantHtmlDelta = Extract<ChatStreamEvent, {
-  type: "html_delta";
-}>;
+type Listener = (ev: ChatStreamEvent) => void;
 interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /** Buffers the event and notifies current subscribers. */
+  /**
+   * Notifies current subscribers of the event and keeps it for replay. A
+   * fragment (`assistant_text_delta`, `view_line`, `html_delta`) is
+   * accumulated per message index, outside the replay buffer: a fragment per
+   * token would make every reattach replay thousands of frames to rebuild
+   * content the completed message supersedes. Every other event is appended to
+   * `task.events`.
+   */
   push(task: TurnTask, ev: ChatStreamEvent): void;
-  /** Notifies subscribers of a text fragment and accumulates it per message
-   * index, without adding it to the replay buffer. */
-  pushPartial(task: TurnTask, ev: AssistantTextDelta): void;
-  /** One fragment per in-flight message carrying everything accumulated so
-   * far, in index order. Replay these to a late subscriber after `task.events`
-   * so it catches up to where a connected client already is. */
-  pendingPartials(task: TurnTask): AssistantTextDelta[];
-  /** Notifies subscribers of a streamed view component and accumulates it,
-   * same lifecycle as {@link pushPartial}. */
-  pushViewLine(task: TurnTask, ev: AssistantViewLine): void;
-  /** Every accumulated in-flight view line in index-then-arrival order, for
-   * late-subscriber catch-up after `task.events`. */
-  pendingViewLines(task: TurnTask): AssistantViewLine[];
-  /** Notifies subscribers of streamed html and accumulates it per message
-   * index, same lifecycle as {@link pushPartial}. */
-  pushHtmlDelta(task: TurnTask, ev: AssistantHtmlDelta): void;
-  /** One delta per in-flight page carrying everything accumulated so far, in
-   * index order, for late-subscriber catch-up after `task.events`. */
-  pendingHtmlDeltas(task: TurnTask): AssistantHtmlDelta[];
-  /** Returns an unsubscribe function. */
-  subscribe(task: TurnTask, listener: (ev: ChatStreamEvent) => void): () => void;
+  /**
+   * Everything a (re)attaching client needs, in order: `task.events`, then for
+   * each in-flight message, by index: one `assistant_text_delta` holding its
+   * text so far, its `view_line` events in arrival order, and one `html_delta`
+   * holding its html so far. Empty parts are left out. A client that applies
+   * these lands where a continuously connected one already is.
+   */
+  replay(task: TurnTask): ChatStreamEvent[];
+  /** Returns an unsubscribe function. A stale handle (deleted or replaced)
+   * hears nothing, and its unsubscribe does nothing. */
+  subscribe(task: TurnTask, listener: Listener): () => void;
   /** Marks the task done and schedules its removal after the TTL. */
   complete(task: TurnTask, options?: CompleteOptions): void;
   /** Aborts the task's signal. Returns false when the id is unknown. */
@@ -116,36 +93,21 @@ declare function createTaskStore(options?: TaskStoreOptions): TaskStore;
 /** Extracts the stable task identity that clients use to correlate task calls. */
 declare function toolTaskMetadata(info: ToolUseInfo): ToolTaskMetadata | undefined;
 /**
- * Reduce provider-specific raw tool input to the useful values the transcript
+ * Reduces provider-specific raw tool input to the useful values the transcript
  * should retain.
  */
 declare function toolCallDetails(info: ToolUseInfo): ToolCallDetail[];
 //#endregion
-//#region src/server/title.d.ts
+//#region src/server/thread-title.d.ts
+/** The model each provider's title runs use. */
 declare const CHAT_TITLE_MODELS: {
   readonly claude: "haiku";
   readonly codex: "gpt-5.6-luna";
 };
 type ChatTitleProvider = keyof typeof CHAT_TITLE_MODELS;
 type ChatTitleSource = "model" | "fallback";
-interface ChatTitleInput {
-  provider: ChatTitleProvider;
-  prompt: string;
-  /** Existing generated or manually chosen title. */
-  currentTitle?: string;
-  /** Durable summary of the conversation's umbrella objective. */
-  overarchingTask?: string;
-  /** Unconfirmed unrelated task from the preceding user request. */
-  pivotCandidate?: string;
-  /** The conversation's first user request, used as a historical anchor. */
-  firstPrompt?: string;
-  /** Recent semantic conversation context, oldest first. */
-  recentMessages?: readonly ChatTitleMessage[];
-  /** @deprecated Prefer `recentMessages`, which can include assistant context. */
-  previousPrompts?: readonly string[];
-  attachmentNames?: readonly string[];
-  signal?: AbortSignal;
-}
+/** What the generator asks the host's runner to do: one low-effort,
+ * isolated run of `model` on `prompt`. */
 interface ChatTitleRunRequest {
   provider: ChatTitleProvider;
   prompt: string;
@@ -160,26 +122,13 @@ interface ChatTitleRunResult {
   exitCode: number;
 }
 type ChatTitleRunner = (request: ChatTitleRunRequest) => Promise<ChatTitleRunResult>;
-interface ChatTitleResult {
-  title: string;
-  source: ChatTitleSource;
-  overarchingTask?: string;
-  pivotCandidate?: string;
-}
 interface ChatTitleGeneratorOptions {
   run: ChatTitleRunner;
+  /** Wall-clock limit for one run. Default 10 seconds. */
   timeoutMs?: number;
+  /** Budget for the untrusted text a prompt carries. Default 4,000 chars. */
   maxInputChars?: number;
 }
-/**
- * @deprecated Re-decides the title on every turn and carries
- * `overarchingTask`/`pivotCandidate` state between turns. Prefer
- * `createThreadTitleGenerator`, which names a thread once and refreshes
- * it only when the host asks.
- */
-declare function createChatTitleGenerator(options: ChatTitleGeneratorOptions): (input: ChatTitleInput) => Promise<ChatTitleResult>;
-//#endregion
-//#region src/server/thread-title.d.ts
 /**
  * One title request. A host names a thread once from its first request
  * (`initial`), and at most refreshes it later (`update`) — once after the
@@ -220,11 +169,12 @@ interface ThreadTitleResult {
 /**
  * Builds the thread-title generator. It keeps no state: the host decides when
  * to call it (once per thread, plus an optional refinement) and persists the
- * title itself. Failure never throws — it returns the current title, or the
- * first-line fallback, with `source: "fallback"` — except cancellation via
- * `signal`, which propagates.
+ * title itself. Failure never throws: a non-zero exit, an answer that doesn't
+ * parse, or any error (building the prompt included) returns the current
+ * title, or the first-line fallback, with `source: "fallback"`. Cancellation
+ * via `signal` is the exception, and propagates.
  */
 declare function createThreadTitleGenerator(options: ChatTitleGeneratorOptions): (request: ThreadTitleRequest) => Promise<ThreadTitleResult>;
 //#endregion
-export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, CHAT_TITLE_TASK_MAX_LENGTH, type ChatEventBridge, type ChatEventBridgeOptions, type ChatTitleGeneratorOptions, type ChatTitleInput, type ChatTitleMessage, type ChatTitleProvider, type ChatTitleResult, type ChatTitleRunRequest, type ChatTitleRunResult, type ChatTitleRunner, type ChatTitleSource, type CompleteOptions, type TaskStore, type TaskStoreOptions, type ThreadTitleEvent, type ThreadTitleRequest, type ThreadTitleResult, type TurnTask, createChatEventBridge, createChatTitleGenerator, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, normalizeTaskSummary, threadTitleEvent, threadTitleSnapshotEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
+export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, type ChatEventBridge, type ChatEventBridgeOptions, type ChatTitleGeneratorOptions, type ChatTitleMessage, type ChatTitleProvider, type ChatTitleRunRequest, type ChatTitleRunResult, type ChatTitleRunner, type ChatTitleSource, type CompleteOptions, type TaskStore, type TaskStoreOptions, type ThreadTitleEvent, type ThreadTitleRequest, type ThreadTitleResult, type TurnTask, createChatEventBridge, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, threadTitleEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
 //# sourceMappingURL=index.d.ts.map

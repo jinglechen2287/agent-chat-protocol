@@ -7,7 +7,7 @@
 
 import type { ToolUseInfo } from "agent-cli-runner";
 import type { ToolCallDetail, ToolTaskMetadata } from "../events";
-import { definedProps, isRecord } from "../guards";
+import { definedProps, hasOwn, isRecord } from "../guards";
 
 function text(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -18,36 +18,6 @@ function text(value: unknown): string | undefined {
 function detail(label: string, value: unknown): ToolCallDetail | undefined {
   const normalized = text(value);
   return normalized ? { label, value: normalized } : undefined;
-}
-
-function fallbackLabel(name: string): string {
-  switch (name) {
-    case "Bash":
-      return "Command";
-    case "Read":
-    case "Edit":
-    case "MultiEdit":
-    case "Write":
-      return "File";
-    case "NotebookEdit":
-      return "Notebook";
-    case "Grep":
-    case "Glob":
-      return "Pattern";
-    case "WebFetch":
-      return "URL";
-    case "WebSearch":
-      return "Query";
-    case "Task":
-    case "Agent":
-    case "TaskCreate":
-    case "TaskUpdate":
-      return "Task";
-    case "Skill":
-      return "Skill";
-    default:
-      return "Details";
-  }
 }
 
 function displayStatus(value: unknown): string | undefined {
@@ -100,80 +70,83 @@ function codexFileChanges(input: Record<string, unknown>): ToolCallDetail[] {
   return details;
 }
 
+/** One detail row: its label and how to read its value off the tool input. */
+type Field = readonly [label: string, read: (input: Record<string, unknown>) => unknown];
+
+/** A row read straight from one input key. */
+const key = (label: string, name: string): Field => [label, (input) => input[name]];
+
+/** What the transcript keeps for a tool: its rows, and the label its summary
+ * gets when no row has a value. */
+interface ToolShape {
+  fallback: string;
+  fields: readonly Field[];
+}
+
+const FILE_TOOL: ToolShape = { fallback: "File", fields: [key("File", "file_path")] };
+const SEARCH_TOOL: ToolShape = { fallback: "Pattern", fields: [key("Pattern", "pattern"), key("Path", "path")] };
+const AGENT_TOOL: ToolShape = {
+  fallback: "Task",
+  fields: [key("Task", "description"), key("Agent", "subagent_type")],
+};
+
+/** Every tool with curated rows. Any other tool shows its summary under
+ * "Details". */
+const TOOLS: Record<string, ToolShape> = {
+  Bash: { fallback: "Command", fields: [key("Command", "command"), key("Description", "description")] },
+  Read: FILE_TOOL,
+  Edit: FILE_TOOL,
+  MultiEdit: FILE_TOOL,
+  Write: FILE_TOOL,
+  NotebookEdit: {
+    fallback: "Notebook",
+    fields: [["Notebook", (input) => input.notebook_path ?? input.file_path]],
+  },
+  Grep: SEARCH_TOOL,
+  Glob: SEARCH_TOOL,
+  WebFetch: { fallback: "URL", fields: [key("URL", "url"), key("Prompt", "prompt")] },
+  WebSearch: { fallback: "Query", fields: [key("Query", "query")] },
+  Task: AGENT_TOOL,
+  Agent: AGENT_TOOL,
+  TaskCreate: {
+    fallback: "Task",
+    fields: [
+      key("Task", "subject"),
+      key("Task ID", "taskId"),
+      key("Description", "description"),
+      key("Active form", "activeForm"),
+    ],
+  },
+  TaskUpdate: {
+    fallback: "Task",
+    fields: [key("Task", "subject"), key("Task ID", "taskId"), ["Status", (input) => displayStatus(input.status)]],
+  },
+  Skill: { fallback: "Skill", fields: [key("Skill", "skill"), key("Arguments", "args")] },
+};
+
 /**
- * Reduce provider-specific raw tool input to the useful values the transcript
+ * Reduces provider-specific raw tool input to the useful values the transcript
  * should retain.
  */
 export function toolCallDetails(info: ToolUseInfo): ToolCallDetail[] {
   const input = info.input;
+  // Own keys only: a tool named "constructor" must not find Object's member.
+  const tool = hasOwn(TOOLS, info.name) ? TOOLS[info.name] : undefined;
   const details: ToolCallDetail[] = [];
+  const add = (row: ToolCallDetail | undefined): void => {
+    if (row) details.push(row);
+  };
 
   for (const planItem of info.planItems ?? []) {
     const status = displayStatus(planItem.status);
-    const item = status ? detail(status, planItem.text) : undefined;
-    if (item) details.push(item);
+    if (status) add(detail(status, planItem.text));
   }
 
   if (input) {
     if (info.name === "Edit") details.push(...codexFileChanges(input));
-
-    const add = (label: string, value: unknown): void => {
-      const next = detail(label, value);
-      if (next) details.push(next);
-    };
-
-    switch (info.name) {
-      case "Bash":
-        add("Command", input.command);
-        add("Description", input.description);
-        break;
-      case "Read":
-      case "Edit":
-      case "MultiEdit":
-      case "Write":
-        add("File", input.file_path);
-        break;
-      case "NotebookEdit":
-        add("Notebook", input.notebook_path ?? input.file_path);
-        break;
-      case "Grep":
-      case "Glob":
-        add("Pattern", input.pattern);
-        add("Path", input.path);
-        break;
-      case "WebFetch":
-        add("URL", input.url);
-        add("Prompt", input.prompt);
-        break;
-      case "WebSearch":
-        add("Query", input.query);
-        break;
-      case "Task":
-      case "Agent":
-        add("Task", input.description);
-        add("Agent", input.subagent_type);
-        break;
-      case "TaskCreate":
-        add("Task", input.subject);
-        add("Task ID", input.taskId);
-        add("Description", input.description);
-        add("Active form", input.activeForm);
-        break;
-      case "TaskUpdate":
-        add("Task", input.subject);
-        add("Task ID", input.taskId);
-        add("Status", displayStatus(input.status));
-        break;
-      case "Skill":
-        add("Skill", input.skill);
-        add("Arguments", input.args);
-        break;
-    }
+    for (const [label, read] of tool?.fields ?? []) add(detail(label, read(input)));
   }
 
-  if (details.length === 0) {
-    const fallback = detail(fallbackLabel(info.name), info.summary);
-    if (fallback) details.push(fallback);
-  }
+  if (details.length === 0) add(detail(tool?.fallback ?? "Details", info.summary));
   return details;
 }

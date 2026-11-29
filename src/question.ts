@@ -18,13 +18,10 @@
  * When present and well-formed the block is lifted into a `QuestionSpec` and
  * stripped from the surrounding prose. A malformed block is left untouched as
  * plain text — showing the user a slightly raw message beats dropping it.
- *
- * The legacy `carve-question` fence is accepted during migration.
  */
 
-import { extractBlock, fencedBlockFinder } from "./block";
-import { isRecord } from "./guards";
-import { LEGACY_QUESTION_BLOCK_NAME, QUESTION_BLOCK_NAME } from "./prompt";
+import { BLOCK_KINDS, extractBlock, fencedBlockFinder } from "./block";
+import { isRecord, parseJson } from "./guards";
 
 /** One question: what to ask and the labels the user can pick from. */
 export interface QuestionItem {
@@ -63,7 +60,7 @@ const MAX_OPTIONS = 8;
 const MAX_QUESTION_LENGTH = 500;
 const MAX_OPTION_LENGTH = 500;
 
-const findBlock = fencedBlockFinder([QUESTION_BLOCK_NAME, LEGACY_QUESTION_BLOCK_NAME], true);
+const findBlock = fencedBlockFinder(BLOCK_KINDS.question);
 
 export function parseQuestionBlock(raw: string): ParsedQuestionText {
   const { text, value } = extractBlock(raw, findBlock, parseBlockBody);
@@ -71,31 +68,42 @@ export function parseQuestionBlock(raw: string): ParsedQuestionText {
 }
 
 function parseBlockBody(body: string): QuestionSpec | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body.trim());
-  } catch {
-    return null;
-  }
-  if (!isRecord(parsed)) return null;
-
-  const obj = parsed;
-  const raw = "questions" in obj ? obj.questions : [obj];
-  if (!Array.isArray(raw) || raw.length === 0) return null;
-  const items: QuestionItem[] = [];
-  for (const entry of raw) {
-    // Any bad question spoils the block: dropping one silently would leave
-    // the agent waiting on an answer the user was never asked for.
-    const item = parseItem(entry);
-    if (!item) return null;
-    items.push(item);
-  }
+  const parsed = parseJson(body.trim());
+  if (!parsed.ok || !isRecord(parsed.value)) return null;
+  const obj = parsed.value;
+  // A block holds one question, or a `questions` list of them.
+  const items = validateQuestionList("questions" in obj ? obj.questions : [obj]);
+  if (!items) return null;
   const [first, ...rest] = items as [QuestionItem, ...QuestionItem[]];
   const form = rest.length > 0 || first.multi === true;
   return form ? { ...first, questions: items } : first;
 }
 
-function parseItem(entry: unknown): QuestionItem | null {
+/**
+ * A form's questions: a non-empty array, every entry a valid question. Any bad
+ * question spoils the list: dropping one silently would leave the agent
+ * waiting on an answer the user was never asked for. Shared with the wire
+ * decoder, so a question event obeys the rules its block did.
+ */
+export function validateQuestionList(value: unknown): QuestionItem[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const items: QuestionItem[] = [];
+  for (const entry of value) {
+    const item = validateQuestionItem(entry);
+    if (!item) return null;
+    items.push(item);
+  }
+  return items;
+}
+
+/**
+ * One question, trimmed and bounded: a non-empty question of at most
+ * {@link MAX_QUESTION_LENGTH}, at least one option, unique options after
+ * trimming, at most {@link MAX_OPTIONS}, and a boolean `multi` when set.
+ * Non-string, blank and over-length options are skipped. Shared with the wire
+ * decoder.
+ */
+export function validateQuestionItem(entry: unknown): QuestionItem | null {
   if (!isRecord(entry)) return null;
   const obj = entry;
   if (typeof obj.question !== "string") return null;
