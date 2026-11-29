@@ -1,4 +1,4 @@
-import { D as BLOCK_KINDS, E as parseJson, F as fallbackChatTitle, I as normalizeChatTitle, L as stripCodeFence, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, O as closingLine, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as truncateChatTitle } from "../html-Cn6EQSyE.js";
+import { D as BLOCK_KINDS, E as parseJson, F as fallbackChatTitle, I as normalizeChatTitle, L as stripCodeFence, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, O as closingLine, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as truncateChatTitle } from "../html-Dz6rDyDJ.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -415,7 +415,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 14
+			protocolVersion: 15
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -812,7 +812,8 @@ function section(tag, body) {
 /** The model each provider's title runs use. */
 const CHAT_TITLE_MODELS = {
 	claude: "haiku",
-	codex: "gpt-5.6-luna"
+	codex: "gpt-5.6-luna",
+	agy: "gemini-3.8-flash"
 };
 const DEFAULT_TITLE_TIMEOUT_MS = 1e4;
 const DEFAULT_TITLE_MAX_INPUT_CHARS = 4e3;

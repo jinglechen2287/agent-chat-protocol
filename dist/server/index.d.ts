@@ -1,4 +1,4 @@
-import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as normalizeChatTitle, K as ChatTitleMessage, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, b as threadTitleEvent, g as ToolCallDetail, h as ThreadTitleEvent, j as ControlsSpec, q as fallbackChatTitle, s as ChatStreamEvent, v as ToolTaskMetadata } from "../events-BrTrEd9A.js";
+import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as normalizeChatTitle, K as ChatTitleMessage, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, b as threadTitleEvent, g as ToolCallDetail, h as ThreadTitleEvent, j as ControlsSpec, q as fallbackChatTitle, s as ChatStreamEvent, v as ToolTaskMetadata } from "../events-D1mBA7cU.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/bridge.d.ts
 interface ChatEventBridgeOptions {
@@ -103,6 +103,7 @@ declare function toolCallDetails(info: ToolUseInfo): ToolCallDetail[];
 declare const CHAT_TITLE_MODELS: {
   readonly claude: "haiku";
   readonly codex: "gpt-5.6-luna";
+  readonly agy: "gemini-3.8-flash";
 };
 type ChatTitleProvider = keyof typeof CHAT_TITLE_MODELS;
 type ChatTitleSource = "model" | "fallback";
