@@ -13,6 +13,7 @@ import type {
   BackgroundAgent,
   BackgroundAgentProgress,
   BackgroundAgentStatus,
+  ChatEventOf,
   ChatStreamEvent,
   CompactionPhase,
   CompactionTrigger,
@@ -25,15 +26,22 @@ import type {
   ToolPlanItem,
   ToolTaskMetadata,
 } from "./events";
-import { threadTitleEvent } from "./events";
-import type { QuestionItem } from "./question";
+import { validateQuestionItem, validateQuestionList } from "./question";
 import { validateControls } from "./controls";
 import { validateViewComponent, validateViewSpec } from "./view";
 import type { SseEvent } from "./sse";
-import { definedProps, hasOwn, hasText, isIndex, isNonEmptyString, isRecord, memberOf } from "./guards";
+import {
+  definedProps,
+  hasOwn,
+  hasText,
+  isFiniteNumber,
+  isIndex,
+  isNonEmptyString,
+  isRecord,
+  memberOf,
+} from "./guards";
 
 type EventType = ChatStreamEvent["type"];
-type EventOf<K extends EventType> = Extract<ChatStreamEvent, { type: K }>;
 type Payload = Record<string, unknown>;
 
 const isProvider = memberOf<BackgroundAgent["provider"]>({ claude: true, codex: true });
@@ -57,7 +65,7 @@ const isAbortReason = memberOf<AbortReason>({ user: true, timeout: true });
 const isCompactionPhase = memberOf<CompactionPhase>({ started: true, finished: true, failed: true });
 const isCompactionTrigger = memberOf<CompactionTrigger>({ manual: true, auto: true });
 
-const DECODERS: { [K in EventType]: (d: Payload) => EventOf<K> | null } = {
+const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
   session_started: ({ sessionId, protocolVersion }) => {
     if (typeof sessionId !== "string") return null;
     return {
@@ -80,23 +88,18 @@ const DECODERS: { [K in EventType]: (d: Payload) => EventOf<K> | null } = {
       ...definedProps({
         summary: typeof summary === "string" ? summary : undefined,
         details: isToolCallDetails(details) ? details : undefined,
-        task: toolTaskMetadata(task),
+        task: decodeToolTask(task),
         plan: toolPlanItems(plan),
       }),
     };
   },
-  question: ({ question, options, multi, questions }) => {
-    // QuestionSpec requires at least one real option; mirror that invariant.
-    if (typeof question !== "string" || !hasRealOptions(options)) return null;
-    return {
-      type: "question",
-      question,
-      options,
-      ...definedProps({
-        multi: typeof multi === "boolean" ? multi : undefined,
-        questions: isQuestionList(questions) ? questions : undefined,
-      }),
-    };
+  question: (d) => {
+    // The question block's own rules: the first question must hold, and a
+    // malformed `questions` list is dropped while the question is kept.
+    const first = validateQuestionItem(d);
+    if (!first) return null;
+    const questions = validateQuestionList(d.questions);
+    return { type: "question", ...first, ...(questions ? { questions } : {}) };
   },
   plan: ({ planMarkdown, title }) =>
     hasText(planMarkdown)
@@ -144,17 +147,8 @@ const DECODERS: { [K in EventType]: (d: Payload) => EventOf<K> | null } = {
       }),
     };
   },
-  thread_title: ({ title, overarchingTask, pivotCandidate }) => {
-    if (!hasText(title)) return null;
-    // `null` passes through as an explicit clear; an unusable value folds
-    // to absent (no statement, the reading that leaves client state alone)
-    // rather than vetoing the rename the event exists to deliver.
-    return threadTitleEvent({
-      title,
-      overarchingTask: titleStatementValue(overarchingTask),
-      pivotCandidate: titleStatementValue(pivotCandidate),
-    });
-  },
+  // Fields an older server added (overarchingTask, pivotCandidate) are ignored.
+  thread_title: ({ title }) => (hasText(title) ? { type: "thread_title", title } : null),
   background_agent_updated: ({ agent }) => {
     const valid = backgroundAgent(agent);
     return valid ? { type: "background_agent_updated", agent: valid } : null;
@@ -172,7 +166,7 @@ const DECODERS: { [K in EventType]: (d: Payload) => EventOf<K> | null } = {
       ? { type: "mcp_elicitation_resolved", id, action }
       : null,
   pending_messages: ({ revision, messages }) => {
-    if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0) return null;
+    if (!isIndex(revision)) return null;
     const valid = listOf(messages, pendingMessage);
     return valid ? { type: "pending_messages", revision, messages: valid } : null;
   },
@@ -182,7 +176,7 @@ const DECODERS: { [K in EventType]: (d: Payload) => EventOf<K> | null } = {
     // Words, files, or both: a steer of files alone has no text.
     if (text.trim() === "" && attachments.length === 0) return null;
     if (!isNonEmptyString(steerId) || !isNonEmptyString(turnId)) return null;
-    if (typeof mode !== "string" || typeof ts !== "number" || !Number.isFinite(ts)) return null;
+    if (typeof mode !== "string" || !isFiniteNumber(ts)) return null;
     return {
       type: "user_message",
       text,
@@ -273,32 +267,6 @@ function optionalFields(record: Payload) {
   };
 }
 
-/** Options as `QuestionSpec` holds them: all strings, at least one real. */
-function hasRealOptions(value: unknown): value is string[] {
-  return Array.isArray(value)
-    && value.every((option) => typeof option === "string")
-    && value.some(hasText);
-}
-
-/** A form question's list as `QuestionSpec.questions` holds it: at least one
- * question, each a string with at least one real option and, when set, a
- * boolean `multi`. */
-function isQuestionList(value: unknown): value is QuestionItem[] {
-  return Array.isArray(value) && value.length > 0 && value.every((item: unknown) =>
-    isRecord(item)
-    && typeof item.question === "string"
-    && hasRealOptions(item.options)
-    && (item.multi === undefined || typeof item.multi === "boolean"));
-}
-
-/** Tri-state title statement: `null` stays an explicit clear, a non-empty
- * string stays a statement, anything else folds to `undefined`: absent, no
- * statement. */
-function titleStatementValue(value: unknown): string | null | undefined {
-  if (value === null) return null;
-  return hasText(value) ? value : undefined;
-}
-
 function backgroundAgentProgress(value: unknown): BackgroundAgentProgress | null {
   if (!isRecord(value)) return null;
   const fields = optionalFields(value);
@@ -336,8 +304,7 @@ function pendingMessage(entry: unknown): PendingMessage | null {
   const { id, kind, text, mode, ts, from } = entry;
   const attachments = attachmentRefs(entry.attachments);
   if (attachments === null || !isNonEmptyString(id) || !isPendingKind(kind)) return null;
-  if (typeof text !== "string" || typeof mode !== "string") return null;
-  if (typeof ts !== "number" || !Number.isFinite(ts)) return null;
+  if (typeof text !== "string" || typeof mode !== "string" || !isFiniteNumber(ts)) return null;
   const sender = from === undefined ? undefined : pendingSender(from);
   if (sender === null) return null;
   return {
@@ -407,7 +374,7 @@ function toolPlanItem(item: unknown): ToolPlanItem | null {
   return hasText(text) && hasText(status) ? { text, status } : null;
 }
 
-function toolTaskMetadata(value: unknown): ToolTaskMetadata | undefined {
+function decodeToolTask(value: unknown): ToolTaskMetadata | undefined {
   if (!isRecord(value)) return undefined;
   const textOf = (candidate: unknown): string | undefined =>
     hasText(candidate) ? candidate : undefined;

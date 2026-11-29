@@ -17,8 +17,6 @@ export interface ChatTitleMessage {
 
 /** Widest a chat title gets, in UTF-16 units. */
 export const CHAT_TITLE_MAX_LENGTH = 60;
-/** Widest an `overarchingTask` or `pivotCandidate` summary gets. */
-export const CHAT_TITLE_TASK_MAX_LENGTH = 400;
 /** Recent messages a host sends as title context unless it says otherwise. */
 export const CHAT_TITLE_RECENT_MESSAGE_LIMIT = 12;
 
@@ -61,7 +59,7 @@ export function truncateChatTitle(title: string): string {
  * Strip a wrapping markdown code fence, tolerating any info string
  * (```json, ```JSON, ```javascript), CRLF line endings, and a missing
  * newline before the closing fence. Internal: the generator uses it on model
- * output, and it is not part of the published surface.
+ * output, and it is not exported from either entry.
  */
 export function stripCodeFence(raw: string): string {
   return raw
@@ -85,21 +83,6 @@ export function normalizeChatTitle(raw: string): string | undefined {
   }
   title = title.replace(/\s+/g, " ").replace(/[.!?]+$/, "").trim();
   return title ? truncateChatTitle(title) : undefined;
-}
-
-/**
- * Bounds a task summary to {@link CHAT_TITLE_TASK_MAX_LENGTH}, collapsing
- * whitespace and reporting an empty one as absent. Exported because a host
- * that stores the generator's task state has to bound it the same way on the
- * way in — the prompt budgets against this length, so a host that invents its
- * own can quietly feed back more context than the generator planned for.
- *
- * @deprecated Only the per-turn `createChatTitleGenerator` keeps task state.
- */
-export function normalizeTaskSummary(raw: string): string | undefined {
-  const summary = raw.trim().replace(/\s+/g, " ");
-  if (!summary) return undefined;
-  return truncateAt(summary, CHAT_TITLE_TASK_MAX_LENGTH);
 }
 
 /** The title shown before (or instead of) a generated one: the first non-empty

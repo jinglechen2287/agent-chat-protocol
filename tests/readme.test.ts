@@ -19,7 +19,6 @@ describe("event documentation", () => {
     expect(readme).toContain("**`context_usage`**");
     expect(readme).toContain("**`thread_title`**");
     expect(readme).toContain("**`user_message`**");
-    expect(readme).toContain("createChatTitleGenerator");
     expect(readme).toContain("createThreadTitleGenerator");
   });
 
@@ -46,7 +45,6 @@ describe("html documentation", () => {
 
   it("states that html deltas are scratch the completed html supersedes", () => {
     expect(readme).toContain("**`html_delta`**");
-    expect(readme).toContain("pendingHtmlDeltas");
   });
 });
 
@@ -54,7 +52,6 @@ describe("streamed view documentation", () => {
   it("states that view lines are scratch the completed view supersedes", () => {
     expect(readme).toContain("**`view_line`**");
     expect(readme).toContain("full graph validation, which per-line delivery cannot");
-    expect(readme).toContain("pendingViewLines");
   });
 });
 
@@ -67,6 +64,5 @@ describe("streamed text documentation", () => {
 
   it("explains why fragments stay out of the replay buffer", () => {
     expect(readme).toContain("are kept **out** of that buffer");
-    expect(readme).toContain("pushPartial");
   });
 });

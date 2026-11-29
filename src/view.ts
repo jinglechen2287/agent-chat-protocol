@@ -20,15 +20,12 @@
 // vitest's ESM/CJS interop resolves to undefined; the star form is stable
 // under both bun and vitest.
 import * as z from "zod";
-import { extractBlock, fencedBlockFinder, utf8Length } from "./block";
-import { hasOwn, isRecord } from "./guards";
-import { VIEW_BLOCK_NAME } from "./prompt";
-
-const ID_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
+import { BLOCK_KINDS, extractBlock, fencedBlockFinder, utf8Length } from "./block";
+import { hasOwn, ID_PATTERN, isRecord, parseJson } from "./guards";
 /** Client-local state variables: `$region`, `$granularity`. */
 const BIND_RE = /^\$[a-zA-Z][a-zA-Z0-9_]*$/;
 
-const id = z.string().regex(ID_RE).max(40);
+const id = z.string().regex(ID_PATTERN).max(40);
 /** A child reference: the same shape as the id it points at. */
 const ref = id;
 const bind = z.string().regex(BIND_RE);
@@ -358,18 +355,7 @@ export interface ParsedViewText {
   view: ViewSpec | null;
 }
 
-const findBlock = fencedBlockFinder([VIEW_BLOCK_NAME], true);
-
-/** One block line as JSON. A line that doesn't parse is reported apart from
- * one that parses to `null`, since only parsed values count toward
- * {@link MAX_VALIDATED_ENTRIES}. */
-export function parseJsonLine(line: string): { ok: true; value: unknown } | { ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(line) };
-  } catch {
-    return { ok: false };
-  }
-}
+const findBlock = fencedBlockFinder(BLOCK_KINDS.view);
 
 /**
  * Extracts the first ```agent-view``` block: one JSON component per line.
@@ -386,8 +372,9 @@ export function parseViewBlock(raw: string): ParsedViewText {
     for (const line of body.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      // A bad line is skipped: it must not take the view down with it.
-      const parsed = parseJsonLine(trimmed);
+      // A bad line is skipped: it must not take the view down with it. Only
+      // lines that parse count toward MAX_VALIDATED_ENTRIES.
+      const parsed = parseJson(trimmed);
       if (parsed.ok) components.push(parsed.value);
     }
     return validateViewSpec({ components });
@@ -402,7 +389,7 @@ export function parseViewBlock(raw: string): ParsedViewText {
 export const VIEW_PROMPT: string = [
   "- This conversation is in visualization mode: the user has explicitly asked for visual replies. Default to answering with a view, not only for formal reports — reach for one whenever the reply contains numbers, comparisons, trends, rankings, prices, options, steps, or entities with attributes. If you are about to write a paragraph carrying three or more figures, put them in components instead; even a single key number deserves a Stat or Callout. Plain prose alone is right only when there is genuinely nothing to structure (a yes/no, a pure opinion).",
   "- Lead with a sentence or two of prose when context helps, then end the message with the view block (at most one per message):",
-  "  ```" + VIEW_BLOCK_NAME,
+  "  ```" + BLOCK_KINDS.view.name,
   '  {"id":"root","type":"Section","title":"Weekly usage","children":["kpis","detail"]}',
   '  {"id":"kpis","type":"Grid","children":["s1","s2"]}',
   '  {"id":"s1","type":"Stat","label":"Turns","value":"482","trend":"up"}',

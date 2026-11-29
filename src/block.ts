@@ -1,8 +1,32 @@
 /**
- * The steps every generative-UI block parser shares: find the first block,
- * decode its body, and cut it out of the surrounding prose. Internal: not
- * re-exported from either entry.
+ * The generative-UI block kinds, and the steps every block parser shares: find
+ * the first block, decode its body, and cut it out of the surrounding prose.
+ * Internal: not re-exported from either entry.
  */
+
+export const FENCE = "```";
+
+/** One fenced block kind, as both the completed parser and the streamer read
+ * it. */
+export interface BlockKind {
+  /** The fence's info string: ```` ```agent-view ````. */
+  name: string;
+  /** The body is JSON, so a fence inside a JSON string doesn't close it (see
+   * {@link closingLine}). */
+  json: boolean;
+  /** What the streamer does with the block's lines: `hide` withholds the rest
+   * of the message, `view` surfaces each line as a component, and `html`
+   * surfaces each line verbatim. */
+  stream: "hide" | "view" | "html";
+}
+
+/** Every fenced block the completed message lifts into its own event. */
+export const BLOCK_KINDS = {
+  question: { name: "agent-question", json: true, stream: "hide" },
+  controls: { name: "agent-controls", json: true, stream: "hide" },
+  view: { name: "agent-view", json: true, stream: "view" },
+  html: { name: "agent-html", json: false, stream: "html" },
+} as const satisfies Record<string, BlockKind>;
 
 let encoder: InstanceType<typeof TextEncoder> | undefined;
 
@@ -48,8 +72,6 @@ export function splitPatternFinder(open: RegExp, rest: RegExp): BlockFinder {
     return { index: opening.index, end: rest.lastIndex, body: tail[1] ?? "" };
   };
 }
-
-const FENCE = "```";
 
 /**
  * Where one line of a fenced block, its "\r" already stripped, closes the
@@ -116,20 +138,19 @@ function isLineSpace(char: string): boolean {
 }
 
 /**
- * The finder for the first fenced block whose info string is exactly one of
- * `names` (trailing spaces allowed), so an ordinary ```json block never
- * matches. The opening fence starts a line, after optional spaces or tabs (an
- * indented list item), as the streamer requires too; a fence mentioned
- * mid-sentence stays prose. The block ends at the first line
+ * The finder for the first block of `kind`: a fence whose info string is
+ * exactly the kind's name (trailing spaces allowed), so an ordinary ```json
+ * block never matches. The opening fence starts a line, after optional spaces
+ * or tabs (an indented list item), as the streamer requires too; a fence
+ * mentioned mid-sentence stays prose. The block ends at the first line
  * {@link closingLine} accepts, read one line at a time, so a ``` in the
  * middle of a line (a code fence inside a JSON string, a JS template literal)
  * never ends it early.
  */
-export function fencedBlockFinder(names: readonly string[], json: boolean): BlockFinder {
-  const info = names.length === 1 ? names[0]! : `(?:${names.join("|")})`;
+export function fencedBlockFinder(kind: BlockKind): BlockFinder {
   // Groups 1 and 2 are the line break and indentation before the fence: they
   // stay in the prose, so the block starts at the fence itself.
-  const open = new RegExp("(^|\\n)([ \\t]*)" + FENCE + info + "[^\\S\\r\\n]*\\r?\\n", "g");
+  const open = new RegExp("(^|\\n)([ \\t]*)" + FENCE + kind.name + "[^\\S\\r\\n]*\\r?\\n", "g");
   return (raw) => {
     // A shared regex carries lastIndex between calls.
     open.lastIndex = 0;
@@ -140,7 +161,7 @@ export function fencedBlockFinder(names: readonly string[], json: boolean): Bloc
       const newline = raw.indexOf("\n", lineStart);
       const lineEnd = newline === -1 ? raw.length : newline;
       const line = raw.slice(lineStart, lineEnd).replace(/\r$/, "");
-      const close = closingLine(line, json);
+      const close = closingLine(line, kind.json);
       if (close) {
         // The lines before the closing one, without the line break that ends
         // them, then whatever part of the closing line is still body.

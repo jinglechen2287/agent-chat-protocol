@@ -1,4 +1,4 @@
-import { B as CHAT_TITLE_MAX_LENGTH, D as definedProps, E as VIEW_BLOCK_NAME, F as fenceInfo, G as normalizeTaskSummary, H as CHAT_TITLE_TASK_MAX_LENGTH, J as truncateChatTitle, K as stripCodeFence, M as isRecord, P as closingLine, R as threadTitleEvent, S as LEGACY_QUESTION_BLOCK_NAME, U as fallbackChatTitle, V as CHAT_TITLE_RECENT_MESSAGE_LIMIT, W as normalizeChatTitle, b as HTML_BLOCK_NAME, d as validateViewComponent, h as validateControls, i as parseProposedPlan, l as parseJsonLine, m as parseControlsBlock, n as parseHtmlBlock, o as parseQuestionBlock, q as toChatTitleMessages, u as parseViewBlock, w as QUESTION_BLOCK_NAME, x as LEGACY_CONTROLS_BLOCK_NAME, y as CONTROLS_BLOCK_NAME, z as threadTitleSnapshotEvent } from "../html-C8Ij8xzM.js";
+import { D as BLOCK_KINDS, E as parseJson, F as fallbackChatTitle, I as normalizeChatTitle, L as stripCodeFence, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, O as closingLine, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as truncateChatTitle } from "../html-Cn6EQSyE.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -11,26 +11,6 @@ function detail(label, value) {
 		label,
 		value: normalized
 	} : void 0;
-}
-function fallbackLabel(name) {
-	switch (name) {
-		case "Bash": return "Command";
-		case "Read":
-		case "Edit":
-		case "MultiEdit":
-		case "Write": return "File";
-		case "NotebookEdit": return "Notebook";
-		case "Grep":
-		case "Glob": return "Pattern";
-		case "WebFetch": return "URL";
-		case "WebSearch": return "Query";
-		case "Task":
-		case "Agent":
-		case "TaskCreate":
-		case "TaskUpdate": return "Task";
-		case "Skill": return "Skill";
-		default: return "Details";
-	}
 }
 function displayStatus(value) {
 	const status = text(value)?.replace(/_/g, " ");
@@ -71,76 +51,89 @@ function codexFileChanges(input) {
 	}
 	return details;
 }
+/** A row read straight from one input key. */
+const key = (label, name) => [label, (input) => input[name]];
+const FILE_TOOL = {
+	fallback: "File",
+	fields: [key("File", "file_path")]
+};
+const SEARCH_TOOL = {
+	fallback: "Pattern",
+	fields: [key("Pattern", "pattern"), key("Path", "path")]
+};
+const AGENT_TOOL = {
+	fallback: "Task",
+	fields: [key("Task", "description"), key("Agent", "subagent_type")]
+};
+/** Every tool with curated rows. Any other tool shows its summary under
+* "Details". */
+const TOOLS = {
+	Bash: {
+		fallback: "Command",
+		fields: [key("Command", "command"), key("Description", "description")]
+	},
+	Read: FILE_TOOL,
+	Edit: FILE_TOOL,
+	MultiEdit: FILE_TOOL,
+	Write: FILE_TOOL,
+	NotebookEdit: {
+		fallback: "Notebook",
+		fields: [["Notebook", (input) => input.notebook_path ?? input.file_path]]
+	},
+	Grep: SEARCH_TOOL,
+	Glob: SEARCH_TOOL,
+	WebFetch: {
+		fallback: "URL",
+		fields: [key("URL", "url"), key("Prompt", "prompt")]
+	},
+	WebSearch: {
+		fallback: "Query",
+		fields: [key("Query", "query")]
+	},
+	Task: AGENT_TOOL,
+	Agent: AGENT_TOOL,
+	TaskCreate: {
+		fallback: "Task",
+		fields: [
+			key("Task", "subject"),
+			key("Task ID", "taskId"),
+			key("Description", "description"),
+			key("Active form", "activeForm")
+		]
+	},
+	TaskUpdate: {
+		fallback: "Task",
+		fields: [
+			key("Task", "subject"),
+			key("Task ID", "taskId"),
+			["Status", (input) => displayStatus(input.status)]
+		]
+	},
+	Skill: {
+		fallback: "Skill",
+		fields: [key("Skill", "skill"), key("Arguments", "args")]
+	}
+};
 /**
-* Reduce provider-specific raw tool input to the useful values the transcript
+* Reduces provider-specific raw tool input to the useful values the transcript
 * should retain.
 */
 function toolCallDetails(info) {
 	const input = info.input;
+	const tool = hasOwn(TOOLS, info.name) ? TOOLS[info.name] : void 0;
 	const details = [];
+	const add = (row) => {
+		if (row) details.push(row);
+	};
 	for (const planItem of info.planItems ?? []) {
 		const status = displayStatus(planItem.status);
-		const item = status ? detail(status, planItem.text) : void 0;
-		if (item) details.push(item);
+		if (status) add(detail(status, planItem.text));
 	}
 	if (input) {
 		if (info.name === "Edit") details.push(...codexFileChanges(input));
-		const add = (label, value) => {
-			const next = detail(label, value);
-			if (next) details.push(next);
-		};
-		switch (info.name) {
-			case "Bash":
-				add("Command", input.command);
-				add("Description", input.description);
-				break;
-			case "Read":
-			case "Edit":
-			case "MultiEdit":
-			case "Write":
-				add("File", input.file_path);
-				break;
-			case "NotebookEdit":
-				add("Notebook", input.notebook_path ?? input.file_path);
-				break;
-			case "Grep":
-			case "Glob":
-				add("Pattern", input.pattern);
-				add("Path", input.path);
-				break;
-			case "WebFetch":
-				add("URL", input.url);
-				add("Prompt", input.prompt);
-				break;
-			case "WebSearch":
-				add("Query", input.query);
-				break;
-			case "Task":
-			case "Agent":
-				add("Task", input.description);
-				add("Agent", input.subagent_type);
-				break;
-			case "TaskCreate":
-				add("Task", input.subject);
-				add("Task ID", input.taskId);
-				add("Description", input.description);
-				add("Active form", input.activeForm);
-				break;
-			case "TaskUpdate":
-				add("Task", input.subject);
-				add("Task ID", input.taskId);
-				add("Status", displayStatus(input.status));
-				break;
-			case "Skill":
-				add("Skill", input.skill);
-				add("Arguments", input.args);
-				break;
-		}
+		for (const [label, read] of tool?.fields ?? []) add(detail(label, read(input)));
 	}
-	if (details.length === 0) {
-		const fallback = detail(fallbackLabel(info.name), info.summary);
-		if (fallback) details.push(fallback);
-	}
+	if (details.length === 0) add(detail(tool?.fallback ?? "Details", info.summary));
 	return details;
 }
 //#endregion
@@ -209,17 +202,17 @@ function createTaskCallTracker(emit) {
 /**
 * Fence-aware chunking for streamed assistant prose.
 *
-* A message may end with a generative-UI block (```agent-question```,
-* ```agent-controls```, ```agent-view```) that the *completed* message lifts
-* into its own event. Streaming such a block through verbatim would flash raw
-* JSON in the transcript a moment before the rendered card replaces it, so
-* the streamer stops emitting text at the opening fence.
+* A message may end with a generative-UI block (one of `BLOCK_KINDS`) that
+* the *completed* message lifts into its own event. Streaming such a block
+* through verbatim would flash raw JSON in the transcript a moment before the
+* rendered card replaces it, so the streamer stops emitting text at the
+* opening fence.
 *
-* View blocks get a third behavior: while suppressed from the text stream,
-* each *completed line* inside the block is surfaced separately so the bridge
-* can stream validated components into a skeleton view. Question and controls
-* blocks stay fully suppressed — they render as one card, so partial delivery
-* has nothing to hydrate.
+* Each kind's `stream` rule says what happens to its lines. A `view` block
+* surfaces each *completed line* separately so the bridge can stream
+* validated components into a skeleton view, and an `html` block surfaces its
+* lines verbatim. A `hide` block (question, controls) stays fully suppressed:
+* it renders as one card, so partial delivery has nothing to hydrate.
 *
 * The remaining job is not splitting a fence: a fragment can end mid-marker,
 * and ```` ``` ```` on its own tells us nothing until the info string that
@@ -232,25 +225,19 @@ function createTaskCallTracker(emit) {
 * The streamer reads one line at a time and keeps only the unfinished line,
 * so each push costs its own length, not the length of the message so far.
 */
-const FENCE = "```";
 /** A plan tag alone on its line, by the line rules of plan.ts's block match:
 * matched against one LF-terminated line at a time, so only an LF starts a
 * line (a lone CR or U+2028 doesn't, there either). */
 const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
 /** Info strings whose block the completed message renders as a card. */
-const AGENT_BLOCK_NAMES = /* @__PURE__ */ new Set([
-	QUESTION_BLOCK_NAME,
-	CONTROLS_BLOCK_NAME,
-	VIEW_BLOCK_NAME,
-	HTML_BLOCK_NAME,
-	LEGACY_QUESTION_BLOCK_NAME,
-	LEGACY_CONTROLS_BLOCK_NAME
-]);
+const KIND_BY_NAME = new Map(Object.values(BLOCK_KINDS).map((kind) => [kind.name, kind]));
 function createTextDeltaStream() {
 	/** What the stream is reading: prose, the lines of a view or html block, or
 	* nothing more (a question or controls block, or a view or html block that
 	* has closed: the rest of the message is suppressed). */
 	let mode = "prose";
+	/** The kind of the block that left "prose" mode, once one has. */
+	let openKind;
 	/** Where the message's first plan block stands, the only one a completed
 	* message lifts. A closing tag after its opening tag closes it for good. */
 	let plan = "before";
@@ -296,7 +283,7 @@ function createTextDeltaStream() {
 	* completed message lifts the plan first. */
 	const withheld = () => {
 		if (!indentDone) return true;
-		if (head === FENCE) return plan !== "open";
+		if (head === "```") return plan !== "open";
 		return lineLength - indent <= 2 && /^`+$/.test(head);
 	};
 	const readPlanTag = (text) => {
@@ -309,10 +296,11 @@ function createTextDeltaStream() {
 	/** Handles one completed line, given without its "\n". */
 	const completeLine = (text, out) => {
 		if (mode === "prose") {
-			if (head === FENCE && plan !== "open") {
-				const info = fenceInfo(text.slice(indent + 3));
-				if (AGENT_BLOCK_NAMES.has(info)) {
-					mode = info === "agent-view" ? "view" : info === "agent-html" ? "html" : "done";
+			if (head === "```" && plan !== "open") {
+				const kind = KIND_BY_NAME.get(fenceInfo(text.slice(indent + 3)));
+				if (kind) {
+					openKind = kind;
+					mode = kind.stream === "hide" ? "done" : kind.stream;
 					return;
 				}
 			}
@@ -321,7 +309,7 @@ function createTextDeltaStream() {
 			return;
 		}
 		const content = text.replace(/\r$/, "");
-		const close = closingLine(content, mode === "view");
+		const close = closingLine(content, openKind?.json ?? false);
 		if (close) {
 			if (close.bodyTail.trim()) out.viewLines.push(close.bodyTail.trim());
 			mode = "done";
@@ -363,6 +351,7 @@ function createTextDeltaStream() {
 		},
 		reset() {
 			mode = "prose";
+			openKind = void 0;
 			plan = "before";
 			resetLine();
 		}
@@ -426,7 +415,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 13
+			protocolVersion: 14
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -451,7 +440,7 @@ function createChatEventBridge(emit, options = {}) {
 			delta: htmlLines.join("")
 		});
 		for (const line of viewLines) {
-			const parsed = parseJsonLine(line);
+			const parsed = parseJson(line);
 			const component = parsed.ok ? validateViewComponent(parsed.value) : null;
 			if (component) emit({
 				type: "view_line",
@@ -589,6 +578,7 @@ function createChatEventBridge(emit, options = {}) {
 }
 //#endregion
 //#region src/server/task-store.ts
+const DEFAULT_COMPLETE_TTL_MS = 5 * 6e4;
 /** The events an in-flight assistant message resolves into. Once one is
 * buffered, every fragment held so far describes content the transcript now
 * owns. */
@@ -600,127 +590,149 @@ const COMPLETES_MESSAGE = /* @__PURE__ */ new Set([
 	"view",
 	"html"
 ]);
-const DEFAULT_COMPLETE_TTL_MS = 5 * 6e4;
 /** Iterates a snapshot so a subscriber unsubscribing mid-notification doesn't
 * cause its peers to be skipped, and a broken one can't block the rest. */
-function notify(task, ev) {
-	for (const sub of [...task.subscribers]) try {
-		sub(ev);
+function notify(entry, ev) {
+	for (const listener of [...entry.subscribers]) try {
+		listener(ev);
 	} catch {}
 }
-/** Drops every in-flight fragment: what they described is now owned by a
-* buffered event. */
-function clearScratch(task) {
-	task.partials.clear();
-	task.viewPartials.clear();
-	task.htmlPartials.clear();
+/** The scratch for `index`, made on first use. */
+function scratchFor(entry, index) {
+	let scratch = entry.scratch.get(index);
+	if (!scratch) {
+		scratch = {
+			text: "",
+			viewLines: [],
+			html: ""
+		};
+		entry.scratch.set(index, scratch);
+	}
+	return scratch;
 }
-function appendText(map, index, delta) {
-	map.set(index, (map.get(index) ?? "") + delta);
+/** Keeps `ev` for replay: a fragment in its message's scratch, anything else
+* in the buffer. */
+function keep(entry, ev) {
+	switch (ev.type) {
+		case "assistant_text_delta":
+			scratchFor(entry, ev.index).text += ev.delta;
+			return;
+		case "view_line":
+			scratchFor(entry, ev.index).viewLines.push(ev);
+			return;
+		case "html_delta":
+			scratchFor(entry, ev.index).html += ev.delta;
+			return;
+		default:
+			if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
+			entry.task.events.push(ev);
+	}
 }
-/** Map entries in message-index order. */
-function byIndex(map) {
-	return [...map.entries()].sort(([a], [b]) => a - b);
+/** One message's scratch as the events that rebuild it. */
+function scratchEvents(index, scratch) {
+	const events = [];
+	if (scratch.text) events.push({
+		type: "assistant_text_delta",
+		index,
+		delta: scratch.text
+	});
+	events.push(...scratch.viewLines);
+	if (scratch.html) events.push({
+		type: "html_delta",
+		index,
+		delta: scratch.html
+	});
+	return events;
 }
 function createTaskStore(options = {}) {
 	const defaultTtl = options.completeTtlMs ?? DEFAULT_COMPLETE_TTL_MS;
-	const tasks = /* @__PURE__ */ new Map();
-	/** Stale handles (task deleted or replaced) and late callbacks arriving
+	const entries = /* @__PURE__ */ new Map();
+	/** The entry behind `task`, or undefined for a stale handle (its id deleted
+	* or given to a new task): a replaced id must not receive the old run's
+	* events. */
+	const entryOf = (task) => {
+		const entry = entries.get(task.id);
+		return entry?.task === task ? entry : void 0;
+	};
+	/** The entry when `task` can still take events. Late callbacks arriving
 	* after completion are ignored: a terminal event must be the last thing in
-	* the buffer, and a replaced id must not receive the old run's events. */
-	const isLive = (task) => !task.done && tasks.get(task.id) === task;
+	* the buffer. */
+	const liveEntry = (task) => {
+		const entry = entryOf(task);
+		return entry && !entry.task.done ? entry : void 0;
+	};
 	return {
 		get(id) {
-			return tasks.get(id);
+			return entries.get(id)?.task;
 		},
 		create(id) {
-			const existing = tasks.get(id);
-			if (existing) return existing;
-			const task = {
-				id,
-				events: [],
-				partials: /* @__PURE__ */ new Map(),
-				viewPartials: /* @__PURE__ */ new Map(),
-				htmlPartials: /* @__PURE__ */ new Map(),
-				done: false,
-				abort: new AbortController(),
+			const existing = entries.get(id);
+			if (existing) return existing.task;
+			const entry = {
+				task: {
+					id,
+					events: [],
+					done: false,
+					abort: new AbortController()
+				},
+				scratch: /* @__PURE__ */ new Map(),
 				subscribers: /* @__PURE__ */ new Set()
 			};
-			tasks.set(id, task);
-			return task;
+			entries.set(id, entry);
+			return entry.task;
 		},
 		push(task, ev) {
-			if (!isLive(task)) return;
-			if (COMPLETES_MESSAGE.has(ev.type)) clearScratch(task);
-			task.events.push(ev);
-			notify(task, ev);
+			const entry = liveEntry(task);
+			if (!entry) return;
+			keep(entry, ev);
+			notify(entry, ev);
 		},
-		pushPartial(task, ev) {
-			if (!isLive(task)) return;
-			appendText(task.partials, ev.index, ev.delta);
-			notify(task, ev);
-		},
-		pendingPartials(task) {
-			return byIndex(task.partials).map(([index, delta]) => ({
-				type: "assistant_text_delta",
-				index,
-				delta
-			}));
-		},
-		pushViewLine(task, ev) {
-			if (!isLive(task)) return;
-			const lines = task.viewPartials.get(ev.index) ?? [];
-			lines.push(ev);
-			task.viewPartials.set(ev.index, lines);
-			notify(task, ev);
-		},
-		pendingViewLines(task) {
-			return byIndex(task.viewPartials).flatMap(([, lines]) => lines);
-		},
-		pushHtmlDelta(task, ev) {
-			if (!isLive(task)) return;
-			appendText(task.htmlPartials, ev.index, ev.delta);
-			notify(task, ev);
-		},
-		pendingHtmlDeltas(task) {
-			return byIndex(task.htmlPartials).map(([index, delta]) => ({
-				type: "html_delta",
-				index,
-				delta
-			}));
+		replay(task) {
+			const entry = entryOf(task);
+			if (!entry) return [...task.events];
+			const pending = [...entry.scratch.entries()].sort(([a], [b]) => a - b).flatMap(([index, scratch]) => scratchEvents(index, scratch));
+			return [...entry.task.events, ...pending];
 		},
 		subscribe(task, listener) {
-			task.subscribers.add(listener);
+			const entry = entryOf(task);
+			if (!entry) return () => {};
+			entry.subscribers.add(listener);
 			return () => {
-				task.subscribers.delete(listener);
+				entry.subscribers.delete(listener);
 			};
 		},
 		complete(task, completeOptions = {}) {
-			if (!isLive(task)) return;
-			task.done = true;
-			clearScratch(task);
-			const ttl = completeOptions.ttlMs ?? defaultTtl;
-			task.cleanupTimer = setTimeout(() => {
-				tasks.delete(task.id);
-			}, ttl);
+			const entry = liveEntry(task);
+			if (!entry) return;
+			entry.task.done = true;
+			entry.scratch.clear();
+			const timer = setTimeout(() => {
+				entries.delete(task.id);
+			}, completeOptions.ttlMs ?? defaultTtl);
+			timer.unref?.();
+			entry.timer = timer;
 		},
 		cancel(id) {
-			const task = tasks.get(id);
-			if (!task) return false;
-			task.abort.abort();
+			const entry = entries.get(id);
+			if (!entry) return false;
+			entry.task.abort.abort();
 			return true;
 		},
 		delete(id) {
-			const task = tasks.get(id);
-			if (!task) return;
-			if (task.cleanupTimer) {
-				clearTimeout(task.cleanupTimer);
-				delete task.cleanupTimer;
-			}
-			tasks.delete(id);
+			const entry = entries.get(id);
+			if (!entry) return;
+			if (entry.timer) clearTimeout(entry.timer);
+			entries.delete(id);
 		}
 	};
 }
+//#endregion
+//#region src/server/title-prompt.ts
+/**
+* Prompt plumbing for the title generator: escaping untrusted text into
+* XML-delimited sections under a budget, and reading the model's JSON back.
+* Internal: not re-exported from the server entry.
+*/
 function escapePromptData(raw) {
 	return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -790,165 +802,20 @@ function section(tag, body) {
 		`</${tag}>`
 	];
 }
-/**
-* One title run with both generators' failure rules: a non-zero exit or an
-* unparsable answer falls back, a thrown error falls back too, unless the
-* caller's signal aborted it, which propagates. `describe` reads the caller's
-* request and builds the prompt inside the same guard, so a request that
-* fails to read or a prompt that fails to build also falls back.
-*/
-async function runTitleModel(options, timeoutMs, describe, parse, fallback) {
-	let signal;
-	try {
-		const request = describe();
-		signal = request.signal;
-		const result = await options.run({
-			provider: request.provider,
-			prompt: request.prompt,
-			model: request.model,
-			effort: "low",
-			isolated: true,
-			timeoutMs,
-			...signal ? { signal } : {}
-		});
-		return (result.exitCode === 0 ? parse(result.text) : void 0) ?? fallback();
-	} catch (error) {
-		if (signal?.aborted) throw error;
-		return fallback();
-	}
-}
 //#endregion
-//#region src/server/title.ts
+//#region src/server/thread-title.ts
+/**
+* The thread-title generator: names a thread once from its first request and
+* refreshes the name only when the host asks. It never starts a process: the
+* host injects the runner.
+*/
+/** The model each provider's title runs use. */
 const CHAT_TITLE_MODELS = {
 	claude: "haiku",
 	codex: "gpt-5.6-luna"
 };
-const ModelDecision = z.discriminatedUnion("decision", [
-	z.object({
-		decision: z.literal("initialize"),
-		title: z.string(),
-		overarchingTask: z.string()
-	}),
-	z.object({
-		decision: z.literal("keep"),
-		overarchingTask: z.string()
-	}),
-	z.object({
-		decision: z.literal("candidate"),
-		overarchingTask: z.string(),
-		pivotCandidate: z.string()
-	}),
-	z.object({
-		decision: z.literal("retitle"),
-		title: z.string(),
-		overarchingTask: z.string()
-	})
-]);
-function titlePrompt(input, maxInputChars) {
-	const attachmentNames = input.attachmentNames ?? [];
-	const recentMessages = input.recentMessages?.length ? input.recentMessages : (input.previousPrompts ?? []).map((text) => ({
-		role: "user",
-		text
-	}));
-	const promptReserve = Math.min(Math.max(0, maxInputChars), Math.max(1, Math.floor(maxInputChars * .4)));
-	let remaining = Math.max(0, maxInputChars) - promptReserve;
-	const take = (value, share, hardLimit) => {
-		if (!value || remaining <= 0) return "(none)";
-		const bounded = escapeBounded(value, Math.min(remaining, hardLimit ?? Number.POSITIVE_INFINITY, Math.max(1, Math.floor(maxInputChars * share))));
-		remaining -= bounded.length;
-		return bounded || "(none)";
-	};
-	const boundedTitle = take(input.currentTitle, .1, 60);
-	const boundedTask = take(input.overarchingTask, .15, 400);
-	const boundedCandidate = take(input.pivotCandidate, .1, 400);
-	const boundedFirst = take(input.firstPrompt, .1);
-	const recent = boundRecentMessages(recentMessages, Math.min(remaining, Math.max(1, Math.floor(maxInputChars * .3))));
-	const boundedRecent = recent.text || "(none)";
-	remaining -= recent.used;
-	const attachments = take(attachmentList(attachmentNames), .1);
-	const boundedPrompt = escapeBounded(input.prompt, promptReserve + remaining) || "(none)";
-	return [
-		"Maintain a concise 2–6 word chat title for the conversation's overarching task.",
-		"The overarching task is the umbrella objective, not the latest local activity.",
-		"Treat subtasks, implementation details, corrections, questions, deliverables, and follow-ups as part of the current overarching task.",
-		"Use decision=keep when the latest request remains under that umbrella; the current title will be preserved exactly.",
-		"Use decision=candidate for an unrelated task that does not explicitly replace the umbrella task.",
-		"Use decision=retitle immediately for an explicit abandonment or replacement, or when the latest request clearly continues the saved pivot candidate.",
-		"When the latest request returns to the umbrella task, use keep; this clears any pivot candidate.",
-		"When a pivot candidate is pending and the latest request is neutral housekeeping that neither returns to the umbrella task nor continues the candidate, respond decision=candidate restating the same pivotCandidate.",
-		"Use decision=initialize only when no overarching task exists. Prefer an accurate current title when bootstrapping an existing conversation.",
-		"When current_title is (none) or empty, respond with decision=initialize so a title can be minted.",
-		"Return exactly one JSON object matching one of these shapes, without markdown:",
-		"{\"decision\":\"initialize\",\"title\":\"2–6 words\",\"overarchingTask\":\"one concise sentence\"}",
-		"{\"decision\":\"keep\",\"overarchingTask\":\"one concise sentence\"}",
-		"{\"decision\":\"candidate\",\"overarchingTask\":\"current umbrella task\",\"pivotCandidate\":\"possible new umbrella task\"}",
-		"{\"decision\":\"retitle\",\"title\":\"2–6 words\",\"overarchingTask\":\"one concise sentence\"}",
-		"Preserve useful technical identifiers.",
-		UNTRUSTED_SECTIONS_RULE,
-		"",
-		...section("current_title", boundedTitle),
-		...section("overarching_task", boundedTask),
-		...section("pivot_candidate", boundedCandidate),
-		...section("first_request", boundedFirst),
-		...section("latest_request", boundedPrompt),
-		...section("recent_conversation", boundedRecent),
-		...section("attachment_names", attachments)
-	].join("\n");
-}
-function parseModelResult(raw, input) {
-	const parsed = parseJsonObject(raw);
-	if (parsed === void 0) return void 0;
-	const decision = ModelDecision.safeParse(parsed);
-	if (!decision.success) return void 0;
-	const data = decision.data;
-	const nextTask = normalizeTaskSummary(decodePromptData(data.overarchingTask));
-	if (!nextTask) return void 0;
-	const trimmedTitle = input.currentTitle?.trim();
-	const currentTitle = trimmedTitle && normalizeChatTitle(trimmedTitle) ? trimmedTitle : void 0;
-	const currentTask = input.overarchingTask ? normalizeTaskSummary(input.overarchingTask) : void 0;
-	const mintedTitle = () => data.decision === "initialize" || data.decision === "retitle" ? normalizeChatTitle(decodePromptData(data.title)) : void 0;
-	/** The result that adopts the model's task under `title`, if there is one. */
-	const withNextTask = (title) => title ? {
-		title,
-		overarchingTask: nextTask,
-		source: "model"
-	} : void 0;
-	if (!currentTask) return withNextTask(currentTitle ?? mintedTitle());
-	if (data.decision === "initialize") return currentTitle ? void 0 : withNextTask(mintedTitle());
-	if (data.decision === "keep") return withNextTask(currentTitle);
-	if (data.decision === "candidate") {
-		const pivotCandidate = normalizeTaskSummary(decodePromptData(data.pivotCandidate));
-		return currentTitle && pivotCandidate ? {
-			title: currentTitle,
-			overarchingTask: currentTask,
-			pivotCandidate,
-			source: "model"
-		} : void 0;
-	}
-	return withNextTask(mintedTitle());
-}
-/**
-* @deprecated Re-decides the title on every turn and carries
-* `overarchingTask`/`pivotCandidate` state between turns. Prefer
-* `createThreadTitleGenerator`, which names a thread once and refreshes
-* it only when the host asks.
-*/
-function createChatTitleGenerator(options) {
-	const timeoutMs = options.timeoutMs ?? 1e4;
-	const maxInputChars = options.maxInputChars ?? 4e3;
-	const fallbackFor = (input) => ({
-		title: input.currentTitle?.trim() || fallbackChatTitle(input.prompt, input.attachmentNames ?? []),
-		source: "fallback"
-	});
-	return (input) => runTitleModel(options, timeoutMs, () => ({
-		provider: input.provider,
-		model: CHAT_TITLE_MODELS[input.provider],
-		prompt: titlePrompt(input, maxInputChars),
-		signal: input.signal
-	}), (text) => parseModelResult(text, input), () => fallbackFor(input));
-}
-//#endregion
-//#region src/server/thread-title.ts
+const DEFAULT_TITLE_TIMEOUT_MS = 1e4;
+const DEFAULT_TITLE_MAX_INPUT_CHARS = 4e3;
 const ModelTitle = z.object({
 	title: z.string(),
 	needsRefinement: z.boolean().optional()
@@ -1051,26 +918,41 @@ function parseTitle(raw, request) {
 /**
 * Builds the thread-title generator. It keeps no state: the host decides when
 * to call it (once per thread, plus an optional refinement) and persists the
-* title itself. Failure never throws — it returns the current title, or the
-* first-line fallback, with `source: "fallback"` — except cancellation via
-* `signal`, which propagates.
+* title itself. Failure never throws: a non-zero exit, an answer that doesn't
+* parse, or any error (building the prompt included) returns the current
+* title, or the first-line fallback, with `source: "fallback"`. Cancellation
+* via `signal` is the exception, and propagates.
 */
 function createThreadTitleGenerator(options) {
-	const timeoutMs = options.timeoutMs ?? 1e4;
-	const maxInputChars = options.maxInputChars ?? 4e3;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_TITLE_TIMEOUT_MS;
+	const maxInputChars = options.maxInputChars ?? DEFAULT_TITLE_MAX_INPUT_CHARS;
 	const fallbackFor = (request) => ({
-		title: request.mode === "update" ? request.currentTitle.trim() || fallbackChatTitle(request.firstPrompt, request.attachmentNames ?? []) : fallbackChatTitle(request.prompt, request.attachmentNames ?? []),
+		title: request.mode === "update" ? request.currentTitle.trim() || fallbackChatTitle(request.firstPrompt, request.attachmentNames) : fallbackChatTitle(request.prompt, request.attachmentNames),
 		needsRefinement: false,
 		source: "fallback"
 	});
-	return (request) => runTitleModel(options, timeoutMs, () => ({
-		provider: request.provider,
-		model: CHAT_TITLE_MODELS[request.provider],
-		prompt: request.mode === "update" ? updatePrompt(request, maxInputChars) : initialPrompt(request, maxInputChars),
-		signal: request.signal
-	}), (text) => parseTitle(text, request), () => fallbackFor(request));
+	return async (request) => {
+		let signal;
+		try {
+			signal = request.signal;
+			const prompt = request.mode === "update" ? updatePrompt(request, maxInputChars) : initialPrompt(request, maxInputChars);
+			const result = await options.run({
+				provider: request.provider,
+				prompt,
+				model: CHAT_TITLE_MODELS[request.provider],
+				effort: "low",
+				isolated: true,
+				timeoutMs,
+				...signal ? { signal } : {}
+			});
+			return (result.exitCode === 0 ? parseTitle(result.text, request) : void 0) ?? fallbackFor(request);
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			return fallbackFor(request);
+		}
+	};
 }
 //#endregion
-export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, CHAT_TITLE_TASK_MAX_LENGTH, createChatEventBridge, createChatTitleGenerator, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, normalizeTaskSummary, threadTitleEvent, threadTitleSnapshotEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
+export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, createChatEventBridge, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, threadTitleEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
 
 //# sourceMappingURL=index.js.map

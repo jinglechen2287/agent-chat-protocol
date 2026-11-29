@@ -1,7 +1,8 @@
 /**
  * The runner→events bridge: adapts agent-cli-runner callbacks into the
- * typed {@link ChatStreamEvent} stream, applying the emit-side grammar
- * (question/controls block extraction) on the way through.
+ * typed {@link ChatStreamEvent} stream, lifting the generative-UI blocks
+ * (plan, question, controls, view, html) out of each message on the way
+ * through.
  *
  * Usage:
  *
@@ -35,9 +36,9 @@ import {
   validateControls,
   type ControlsSpec,
 } from "../controls";
-import { parseJsonLine, parseViewBlock, validateViewComponent } from "../view";
+import { parseViewBlock, validateViewComponent } from "../view";
 import { parseHtmlBlock } from "../html";
-import { definedProps } from "../guards";
+import { definedProps, parseJson } from "../guards";
 import { toolCallDetails } from "./tool-details";
 import { createTaskCallTracker } from "./task-tracking";
 import { createTextDeltaStream } from "./text-stream";
@@ -158,7 +159,7 @@ export function createChatEventBridge(
       // Per-line validation only: graph rules run on the completed view,
       // which supersedes these fragments. A bad line is dropped, matching
       // parseViewBlock's skip-and-survive behavior.
-      const parsed = parseJsonLine(line);
+      const parsed = parseJson(line);
       const component = parsed.ok ? validateViewComponent(parsed.value) : null;
       if (component) emit({ type: "view_line", index: messageIndex, component });
     }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { PROTOCOL_VERSION, type ChatStreamEvent } from "../src/index";
+import {
+  PROTOCOL_VERSION,
+  encodeChatEvent,
+  mapSseToChatEvent,
+  parseSseBuffer,
+  type ChatStreamEvent,
+} from "../src/index";
 import { createChatEventBridge } from "../src/server/index";
 
 const session = (sessionId: string): ChatStreamEvent => ({
@@ -18,6 +24,19 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
+    expect(PROTOCOL_VERSION).toBe(14);
+  });
+
+  it("emits a form question that survives encoding and decoding unchanged", () => {
+    const { events, emit } = collect();
+    const bridge = createChatEventBridge(emit);
+    bridge.callbacks.onAssistantText?.(
+      '```agent-question\n{"questions": [{"question": "Where?", "options": ["A", "B"]}, {"question": "Which?", "options": ["C", "D"], "multi": true}]}\n```',
+    );
+    const question = events.find((ev) => ev.type === "question")!;
+    expect(question).toBeDefined();
+    const frames = parseSseBuffer(encodeChatEvent(question)).events;
+    expect(mapSseToChatEvent(frames[0]!)).toEqual(question);
   });
 
   it("suppresses the runner reporting the same session id", () => {

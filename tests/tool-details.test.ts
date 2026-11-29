@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { toolCallDetails } from "../src/server/index";
 
 describe("toolCallDetails", () => {
+  it("gives a tool named like an object member the generic fallback", () => {
+    expect(
+      toolCallDetails({ name: "constructor", summary: "did a thing", input: { command: "x" } }),
+    ).toEqual([{ label: "Details", value: "did a thing" }]);
+  });
+
   it("projects Bash to its command", () => {
     expect(
       toolCallDetails({ name: "Bash", input: { command: "bun test" } }),

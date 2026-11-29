@@ -14,9 +14,8 @@
  * as plain text.
  */
 
-import { extractBlock, fencedBlockFinder, utf8Length } from "./block";
-import { isRecord } from "./guards";
-import { HTML_BLOCK_NAME } from "./prompt";
+import { BLOCK_KINDS, extractBlock, fencedBlockFinder, utf8Length } from "./block";
+import { isFiniteNumber, isRecord } from "./guards";
 
 /** Byte ceiling for a block; larger ones degrade to prose. */
 const MAX_HTML_BYTES = 262_144;
@@ -74,7 +73,7 @@ export function parseHtmlFrameMessage(data: unknown): HtmlFrameToParent | null {
   if (type === "agent-html:ready") return { type };
   if (type === "agent-html:height") {
     const { height } = data;
-    if (typeof height !== "number" || !Number.isFinite(height) || height < 0) return null;
+    if (!isFiniteNumber(height) || height < 0) return null;
     return { type, height };
   }
   if (type === "agent-html:send") {
@@ -98,7 +97,7 @@ export interface ParsedHtmlText {
  * on its own line (optional surrounding whitespace) so backticks inside the
  * document, a JS template literal or a ```js example line, cannot end the
  * block early. */
-const findBlock = fencedBlockFinder([HTML_BLOCK_NAME], false);
+const findBlock = fencedBlockFinder(BLOCK_KINDS.html);
 
 /**
  * Extracts the first ```agent-html``` block. An empty or oversized block is

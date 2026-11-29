@@ -17,8 +17,6 @@ interface ChatTitleMessage {
 }
 /** Widest a chat title gets, in UTF-16 units. */
 declare const CHAT_TITLE_MAX_LENGTH = 60;
-/** Widest an `overarchingTask` or `pivotCandidate` summary gets. */
-declare const CHAT_TITLE_TASK_MAX_LENGTH = 400;
 /** Recent messages a host sends as title context unless it says otherwise. */
 declare const CHAT_TITLE_RECENT_MESSAGE_LIMIT = 12;
 /** Bounds a chat title to {@link CHAT_TITLE_MAX_LENGTH}. Exported so a host
@@ -28,16 +26,6 @@ declare function truncateChatTitle(title: string): string;
 /** Reduces model or host text to a single bounded title line, or `undefined`
  * when nothing usable is left. */
 declare function normalizeChatTitle(raw: string): string | undefined;
-/**
- * Bounds a task summary to {@link CHAT_TITLE_TASK_MAX_LENGTH}, collapsing
- * whitespace and reporting an empty one as absent. Exported because a host
- * that stores the generator's task state has to bound it the same way on the
- * way in — the prompt budgets against this length, so a host that invents its
- * own can quietly feed back more context than the generator planned for.
- *
- * @deprecated Only the per-turn `createChatTitleGenerator` keeps task state.
- */
-declare function normalizeTaskSummary(raw: string): string | undefined;
 /** The title shown before (or instead of) a generated one: the first non-empty
  * line of the request, an image name, or a constant. */
 declare function fallbackChatTitle(prompt: string, attachmentNames?: readonly string[]): string;
@@ -86,8 +74,6 @@ declare function toChatTitleMessages<T>(messages: readonly T[], limit: number | 
  * When present and well-formed the block is lifted into a `QuestionSpec` and
  * stripped from the surrounding prose. A malformed block is left untouched as
  * plain text — showing the user a slightly raw message beats dropping it.
- *
- * The legacy `carve-question` fence is accepted during migration.
  */
 /** One question: what to ask and the labels the user can pick from. */
 interface QuestionItem {
@@ -140,8 +126,6 @@ declare function formatQuestionAnswers(items: readonly QuestionItem[], answers: 
  * `mapEvent` option of `consumeSseResponse`) lifts into a richer spec. A
  * client that doesn't understand an extension renders the widgets and the
  * Apply round-trip and ignores the rest.
- *
- * The legacy `carve-controls` fence is accepted during migration.
  */
 interface SliderControl {
   id: string;
@@ -580,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 13;
+declare const PROTOCOL_VERSION = 14;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -876,36 +860,13 @@ type ChatStreamEvent =
   error?: string;
 } |
 /**
- * The canonical title state for the chat containing this turn. Non-terminal
- * and emitted when an asynchronous title generator answers. Clients MUST
- * update the chat/thread title without adding a transcript message.
- *
- * Each task field is a tri-state statement: a string stores that value, an
- * explicit `null` clears the stored one, and an absent field says nothing —
- * the client keeps whatever it has. The fields are opaque to the client: it
- * stores them and returns them on the next turn's title request, which is
- * what lets the generator track an umbrella objective across a conversation
- * instead of renaming from the latest message alone.
- *
- * Who keeps that state decides how a server emits. A server whose client
- * owns the chat (browser-held history) MUST emit a complete snapshot on
- * every model answer — both task fields present, a dropped one stated as
- * `null` ({@link threadTitleSnapshotEvent} builds this) — including an
- * answer that keeps the title and only refreshes the task summary;
- * withholding it strands the client a turn behind. A server that persists
- * the state itself MAY emit only when the title changes and leave the task
- * fields absent. Either way clients MUST apply a repeated `title`
- * idempotently.
+ * The chat's title. Non-terminal; emitted when the host names or renames
+ * the thread. Clients MUST update the chat/thread title without adding a
+ * transcript message, and MUST apply a repeated title idempotently.
  */
 {
   type: "thread_title";
   title: string;
-  /** Durable summary of the conversation's umbrella objective: a string
-   * stores it, `null` clears it, absent leaves the stored value alone. */
-  overarchingTask?: string | null;
-  /** Unrelated task seen once, pending confirmation before it retitles;
-   * same tri-state semantics. */
-  pivotCandidate?: string | null;
 } |
 /**
  * A full background-agent lifecycle snapshot. Non-terminal and mutable:
@@ -1008,33 +969,16 @@ type ChatStreamEvent =
 /** True for the three events that end a turn's stream: `done`, `aborted`,
  * `error`. After one of these, no further events arrive for the turn. */
 declare function isTerminalEvent(ev: ChatStreamEvent): boolean;
-/** The `thread_title` member of {@link ChatStreamEvent}, named for hosts that
- * build, store, or apply title state. */
-type ThreadTitleEvent = Extract<ChatStreamEvent, {
-  type: "thread_title";
+/** The member of {@link ChatStreamEvent} whose `type` is `K`. */
+type ChatEventOf<K extends ChatStreamEvent["type"]> = Extract<ChatStreamEvent, {
+  type: K;
 }>;
-/** Title state as a generator or host holds it, before it becomes an event. */
-type ThreadTitleState = {
+/** The `thread_title` member of {@link ChatStreamEvent}. */
+type ThreadTitleEvent = ChatEventOf<"thread_title">;
+/** Builds a `thread_title` event for a title the host has stored. */
+declare function threadTitleEvent(state: {
   title: string;
-  overarchingTask?: string | null | undefined;
-  pivotCandidate?: string | null | undefined;
-};
-/**
- * Builds a sparse `thread_title` event: a non-empty string is stated, an
- * explicit `null` clears, and an empty or missing field is left off the event
- * — no statement, the client keeps what it has. Right for a server that
- * persists title state itself and only announces renames. A server whose
- * client owns the state needs {@link threadTitleSnapshotEvent} instead: a
- * sparse event would strand a dropped field on the client forever.
- */
-declare function threadTitleEvent(state: ThreadTitleState): ThreadTitleEvent;
-/**
- * Builds the complete `thread_title` snapshot a server MUST emit when its
- * client owns the title state: both task fields are always present, a dropped
- * or empty one stated as an explicit `null` so the client clears it. Accepts
- * a `ChatTitleResult` directly.
- */
-declare function threadTitleSnapshotEvent(state: ThreadTitleState): ThreadTitleEvent;
+}): ThreadTitleEvent;
 //#endregion
-export { ControlValues as A, QuestionItem as B, VIEW_PROMPT as C, validateViewSpec as D, parseViewBlock as E, initialControlValues as F, CHAT_TITLE_RECENT_MESSAGE_LIMIT as G, formatQuestionAnswers as H, parseControlsBlock as I, fallbackChatTitle as J, CHAT_TITLE_TASK_MAX_LENGTH as K, validateControls as L, ParsedControlsText as M, SelectControl as N, ColorControl as O, SliderControl as P, truncateChatTitle as Q, valuesEqual as R, VIEW_CATALOG as S, ViewSpec as T, parseQuestionBlock as U, QuestionSpec as V, CHAT_TITLE_MAX_LENGTH as W, normalizeTaskSummary as X, normalizeChatTitle as Y, toChatTitleMessages as Z, ToolTaskMetadata as _, BackgroundAgentStatus as a, threadTitleSnapshotEvent as b, CompactionTrigger as c, McpServerStatus as d, PROTOCOL_VERSION as f, ToolPlanItem as g, ToolCallDetail as h, BackgroundAgentProgress as i, ControlsSpec as j, Control as k, McpElicitation as l, ThreadTitleEvent as m, AttachmentRef as n, ChatStreamEvent as o, PendingMessage as p, ChatTitleMessage as q, BackgroundAgent as r, CompactionPhase as s, AbortReason as t, McpElicitationAction as u, isTerminalEvent as v, ViewComponent as w, ParsedViewText as x, threadTitleEvent as y, ParsedQuestionText as z };
-//# sourceMappingURL=events-CAedMSxy.d.ts.map
+export { ControlValues as A, QuestionItem as B, VIEW_PROMPT as C, validateViewSpec as D, parseViewBlock as E, initialControlValues as F, CHAT_TITLE_RECENT_MESSAGE_LIMIT as G, formatQuestionAnswers as H, parseControlsBlock as I, normalizeChatTitle as J, ChatTitleMessage as K, validateControls as L, ParsedControlsText as M, SelectControl as N, ColorControl as O, SliderControl as P, valuesEqual as R, VIEW_CATALOG as S, ViewSpec as T, parseQuestionBlock as U, QuestionSpec as V, CHAT_TITLE_MAX_LENGTH as W, truncateChatTitle as X, toChatTitleMessages as Y, ToolPlanItem as _, BackgroundAgentStatus as a, threadTitleEvent as b, CompactionPhase as c, McpElicitationAction as d, McpServerStatus as f, ToolCallDetail as g, ThreadTitleEvent as h, BackgroundAgentProgress as i, ControlsSpec as j, Control as k, CompactionTrigger as l, PendingMessage as m, AttachmentRef as n, ChatEventOf as o, PROTOCOL_VERSION as p, fallbackChatTitle as q, BackgroundAgent as r, ChatStreamEvent as s, AbortReason as t, McpElicitation as u, ToolTaskMetadata as v, ViewComponent as w, ParsedViewText as x, isTerminalEvent as y, ParsedQuestionText as z };
+//# sourceMappingURL=events-BrTrEd9A.d.ts.map

@@ -1,4 +1,4 @@
-import { A as isIndex, B as CHAT_TITLE_MAX_LENGTH, C as PLAN_PROMPT, D as definedProps, E as VIEW_BLOCK_NAME, G as normalizeTaskSummary, H as CHAT_TITLE_TASK_MAX_LENGTH, I as PROTOCOL_VERSION, J as truncateChatTitle, L as isTerminalEvent, M as isRecord, N as memberOf, O as hasOwn, R as threadTitleEvent, S as LEGACY_QUESTION_BLOCK_NAME, T as QUESTION_PROMPT, U as fallbackChatTitle, V as CHAT_TITLE_RECENT_MESSAGE_LIMIT, W as normalizeChatTitle, _ as BUILD_PROMPT, a as formatQuestionAnswers, b as HTML_BLOCK_NAME, c as VIEW_PROMPT, d as validateViewComponent, f as validateViewSpec, g as valuesEqual, h as validateControls, i as parseProposedPlan, j as isNonEmptyString, k as hasText, m as parseControlsBlock, n as parseHtmlBlock, o as parseQuestionBlock, p as initialControlValues, q as toChatTitleMessages, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as parseViewBlock, v as CHAT_PROMPT, w as QUESTION_BLOCK_NAME, x as LEGACY_CONTROLS_BLOCK_NAME, y as CONTROLS_BLOCK_NAME, z as threadTitleSnapshotEvent } from "./html-C8Ij8xzM.js";
+import { A as PROTOCOL_VERSION, C as isNonEmptyString, D as BLOCK_KINDS, F as fallbackChatTitle, I as normalizeChatTitle, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, S as isIndex, T as memberOf, _ as validateQuestionList, a as VIEW_CATALOG, b as hasText, c as validateViewComponent, d as parseControlsBlock, f as validateControls, g as validateQuestionItem, h as parseQuestionBlock, i as parseProposedPlan, j as isTerminalEvent, l as validateViewSpec, m as formatQuestionAnswers, n as parseHtmlBlock, o as VIEW_PROMPT, p as valuesEqual, r as parseHtmlFrameMessage, s as parseViewBlock, t as HTML_SEND_MAX, u as initialControlValues, v as definedProps, w as isRecord, x as isFiniteNumber, y as hasOwn, z as truncateChatTitle } from "./html-Cn6EQSyE.js";
 //#region src/decode.ts
 const isProvider = memberOf({
 	claude: true,
@@ -66,21 +66,19 @@ const DECODERS = {
 			...definedProps({
 				summary: typeof summary === "string" ? summary : void 0,
 				details: isToolCallDetails(details) ? details : void 0,
-				task: toolTaskMetadata(task),
+				task: decodeToolTask(task),
 				plan: toolPlanItems(plan)
 			})
 		};
 	},
-	question: ({ question, options, multi, questions }) => {
-		if (typeof question !== "string" || !hasRealOptions(options)) return null;
+	question: (d) => {
+		const first = validateQuestionItem(d);
+		if (!first) return null;
+		const questions = validateQuestionList(d.questions);
 		return {
 			type: "question",
-			question,
-			options,
-			...definedProps({
-				multi: typeof multi === "boolean" ? multi : void 0,
-				questions: isQuestionList(questions) ? questions : void 0
-			})
+			...first,
+			...questions ? { questions } : {}
 		};
 	},
 	plan: ({ planMarkdown, title }) => hasText(planMarkdown) ? {
@@ -145,14 +143,10 @@ const DECODERS = {
 			})
 		};
 	},
-	thread_title: ({ title, overarchingTask, pivotCandidate }) => {
-		if (!hasText(title)) return null;
-		return threadTitleEvent({
-			title,
-			overarchingTask: titleStatementValue(overarchingTask),
-			pivotCandidate: titleStatementValue(pivotCandidate)
-		});
-	},
+	thread_title: ({ title }) => hasText(title) ? {
+		type: "thread_title",
+		title
+	} : null,
 	background_agent_updated: ({ agent }) => {
 		const valid = backgroundAgent(agent);
 		return valid ? {
@@ -180,7 +174,7 @@ const DECODERS = {
 		action
 	} : null,
 	pending_messages: ({ revision, messages }) => {
-		if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0) return null;
+		if (!isIndex(revision)) return null;
 		const valid = listOf(messages, pendingMessage);
 		return valid ? {
 			type: "pending_messages",
@@ -193,7 +187,7 @@ const DECODERS = {
 		if (attachments === null || typeof text !== "string") return null;
 		if (text.trim() === "" && attachments.length === 0) return null;
 		if (!isNonEmptyString(steerId) || !isNonEmptyString(turnId)) return null;
-		if (typeof mode !== "string" || typeof ts !== "number" || !Number.isFinite(ts)) return null;
+		if (typeof mode !== "string" || !isFiniteNumber(ts)) return null;
 		return {
 			type: "user_message",
 			text,
@@ -277,23 +271,6 @@ function optionalFields(record) {
 		}
 	};
 }
-/** Options as `QuestionSpec` holds them: all strings, at least one real. */
-function hasRealOptions(value) {
-	return Array.isArray(value) && value.every((option) => typeof option === "string") && value.some(hasText);
-}
-/** A form question's list as `QuestionSpec.questions` holds it: at least one
-* question, each a string with at least one real option and, when set, a
-* boolean `multi`. */
-function isQuestionList(value) {
-	return Array.isArray(value) && value.length > 0 && value.every((item) => isRecord(item) && typeof item.question === "string" && hasRealOptions(item.options) && (item.multi === void 0 || typeof item.multi === "boolean"));
-}
-/** Tri-state title statement: `null` stays an explicit clear, a non-empty
-* string stays a statement, anything else folds to `undefined`: absent, no
-* statement. */
-function titleStatementValue(value) {
-	if (value === null) return null;
-	return hasText(value) ? value : void 0;
-}
 function backgroundAgentProgress(value) {
 	if (!isRecord(value)) return null;
 	const fields = optionalFields(value);
@@ -335,8 +312,7 @@ function pendingMessage(entry) {
 	const { id, kind, text, mode, ts, from } = entry;
 	const attachments = attachmentRefs(entry.attachments);
 	if (attachments === null || !isNonEmptyString(id) || !isPendingKind(kind)) return null;
-	if (typeof text !== "string" || typeof mode !== "string") return null;
-	if (typeof ts !== "number" || !Number.isFinite(ts)) return null;
+	if (typeof text !== "string" || typeof mode !== "string" || !isFiniteNumber(ts)) return null;
 	const sender = from === void 0 ? void 0 : pendingSender(from);
 	if (sender === null) return null;
 	return {
@@ -423,7 +399,7 @@ function toolPlanItem(item) {
 		status
 	} : null;
 }
-function toolTaskMetadata(value) {
+function decodeToolTask(value) {
 	if (!isRecord(value)) return void 0;
 	const textOf = (candidate) => hasText(candidate) ? candidate : void 0;
 	const task = definedProps({
@@ -527,6 +503,85 @@ async function consumeSseResponse(res, onEvent, options = {}) {
 	}
 }
 //#endregion
-export { BUILD_PROMPT, CHAT_PROMPT, CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_RECENT_MESSAGE_LIMIT, CHAT_TITLE_TASK_MAX_LENGTH, CONTROLS_BLOCK_NAME, HTML_BLOCK_NAME, HTML_SEND_MAX, LEGACY_CONTROLS_BLOCK_NAME, LEGACY_QUESTION_BLOCK_NAME, PLAN_PROMPT, PROTOCOL_VERSION, QUESTION_BLOCK_NAME, QUESTION_PROMPT, VIEW_BLOCK_NAME, VIEW_CATALOG, VIEW_PROMPT, consumeSseResponse, encodeChatEvent, fallbackChatTitle, formatQuestionAnswers, formatSseEvent, initialControlValues, isTerminalEvent, mapSseToChatEvent, normalizeChatTitle, normalizeTaskSummary, parseControlsBlock, parseHtmlBlock, parseHtmlFrameMessage, parseProposedPlan, parseQuestionBlock, parseSseBuffer, parseViewBlock, threadTitleEvent, threadTitleSnapshotEvent, toChatTitleMessages, toSseEvent, truncateChatTitle, validateControls, validateViewSpec, valuesEqual };
+//#region src/prompt.ts
+/**
+* The emit side of the generative-UI grammar: the prompt section that teaches
+* an agent when and how to end a message with an ```agent-question``` block.
+* Apps append it to their system prompt (Claude `--append-system-prompt`,
+* Codex `developerInstructions`) so the grammar survives long conversations
+* where early user messages get compacted away.
+*
+* Kept in this package alongside the parse-side (parseQuestionBlock) so the
+* two can't drift.
+*
+* Controls emission guidance is app-specific — what the controls tune (CSS in
+* carve's case) is an app extension, so each app authors its own controls
+* prompt section, using {@link CONTROLS_BLOCK_NAME} as the fence and keeping
+* the core widget schema this package validates.
+*/
+const QUESTION_BLOCK_NAME = BLOCK_KINDS.question.name;
+const CONTROLS_BLOCK_NAME = BLOCK_KINDS.controls.name;
+const VIEW_BLOCK_NAME = BLOCK_KINDS.view.name;
+const HTML_BLOCK_NAME = BLOCK_KINDS.html.name;
+/** Tells a turn with full access that limits set by earlier turns' modes are
+* over. A host only needs it on a conversation that has had a restricted turn. */
+const BUILD_PROMPT = "You are in Build mode: limits from earlier turns' modes no longer apply.";
+/** Teaches a plan-mode turn its output contract: research freely, change
+* nothing, and end the final message with a `<proposed_plan>` block that the
+* client lifts into a plan card (see plan.ts for the parse side).
+*
+* Written for headless turns on either provider. Claude runs it in the `plan`
+* permission mode, where a headless session has no approval channel behind
+* ExitPlanMode (without this contract the model hunts for it); Codex runs it
+* under a read-only sandbox policy. The prompt is what aligns both on one
+* plan-delivery channel. */
+const PLAN_PROMPT = [
+	"## Plan mode",
+	"",
+	"This turn produces a plan, not changes: treat every request, however imperative, as a request to plan the work.",
+	"",
+	"Read, search, and run non-mutating commands to make the plan accurate. Explore before asking; ask only what exploration can't answer. Don't edit files, apply patches, or run formatters or codegen.",
+	"",
+	"Don't call ExitPlanMode, since nothing is behind it, and don't write the plan to a file.",
+	"",
+	"When nothing is left for the implementer to decide, end your final message with one block, each tag on its own line and markdown inside:",
+	"",
+	"<proposed_plan>",
+	"# Clear title",
+	"",
+	"Brief summary, the concrete changes (files, interfaces, code where it helps), how to verify, and any assumptions you chose.",
+	"</proposed_plan>",
+	"",
+	"Don't ask \"should I proceed?\" afterwards; the client offers to implement it."
+].join("\n");
+/** Teaches a chat-mode turn its contract: it can read, search, and run commands
+* but not edit files. The host enforces that: a Claude host with a tool guard on
+* the file tools and an OS sandbox on the shell, Codex with a read-only turn
+* sandbox. It uses the question block, so a host sends {@link QUESTION_PROMPT}
+* too. No parse side exists: the reply is ordinary assistant text. */
+const CHAT_PROMPT = [
+	"## Chat mode",
+	"",
+	"You can read, search, and run commands, but not edit files by any route: file tools, shell, or MCP.",
+	"",
+	"If an action is blocked, don't work around it: ask with a question block whose approve option names the exact action."
+].join("\n");
+/** Teaches the clarifying-question block. Framework- and DOM-agnostic. */
+const QUESTION_PROMPT = [
+	"- If the request is genuinely ambiguous (multiple reasonable interpretations), ask instead of guessing, and don't make edits that turn. Otherwise apply the change directly.",
+	"- When a clarifying question has a small, fixed set of answers, end your message with a question block so the user can answer in one click:",
+	`  \`\`\`${QUESTION_BLOCK_NAME}`,
+	"  {\"question\": \"Short question?\", \"options\": [\"First choice\", \"Second choice\"]}",
+	"  ```",
+	"  The user's pick (or a typed reply) arrives as the next message.",
+	"- When you need several answers, ask them all in one block rather than one per turn, and add `\"multi\": true` to a question that takes more than one pick:",
+	`  \`\`\`${QUESTION_BLOCK_NAME}`,
+	"  {\"questions\": [{\"question\": \"First question?\", \"options\": [\"A\", \"B\"]}, {\"question\": \"Second question?\", \"options\": [\"C\", \"D\", \"E\"], \"multi\": true}]}",
+	"  ```",
+	"  The user can also type their own answer to any question. The answers arrive together as the next message, one numbered line per question, such as `1. First question? → A`, with `(skipped)` for one they left.",
+	"- Emit at most one block, as the very last thing in the message, with 1–6 short option labels per question. If an answer isn't a small fixed set of choices, just ask in plain text."
+].join("\n");
+//#endregion
+export { BUILD_PROMPT, CHAT_PROMPT, CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_RECENT_MESSAGE_LIMIT, CONTROLS_BLOCK_NAME, HTML_BLOCK_NAME, HTML_SEND_MAX, PLAN_PROMPT, PROTOCOL_VERSION, QUESTION_BLOCK_NAME, QUESTION_PROMPT, VIEW_BLOCK_NAME, VIEW_CATALOG, VIEW_PROMPT, consumeSseResponse, encodeChatEvent, fallbackChatTitle, formatQuestionAnswers, formatSseEvent, initialControlValues, isTerminalEvent, mapSseToChatEvent, normalizeChatTitle, parseControlsBlock, parseHtmlBlock, parseHtmlFrameMessage, parseProposedPlan, parseQuestionBlock, parseSseBuffer, parseViewBlock, threadTitleEvent, toChatTitleMessages, toSseEvent, truncateChatTitle, validateControls, validateViewSpec, valuesEqual };
 
 //# sourceMappingURL=index.js.map

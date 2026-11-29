@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatStreamEvent } from "../src/index";
+import type { ChatEventOf, ChatStreamEvent } from "../src/index";
 import { createTaskStore } from "../src/server/index";
 
 const textEvent = (text: string): ChatStreamEvent => ({
@@ -7,10 +7,7 @@ const textEvent = (text: string): ChatStreamEvent => ({
   text,
 });
 
-const deltaEvent = (
-  index: number,
-  delta: string,
-): Extract<ChatStreamEvent, { type: "assistant_text_delta" }> => ({
+const deltaEvent = (index: number, delta: string): ChatEventOf<"assistant_text_delta"> => ({
   type: "assistant_text_delta",
   index,
   delta,
@@ -114,56 +111,111 @@ describe("createTaskStore", () => {
     expect(task.events).toEqual([textEvent("a")]);
   });
 
-  describe("streamed text fragments", () => {
-    it("notifies subscribers without entering the replay buffer", () => {
+  describe("streamed fragments", () => {
+    const line = (index: number, id: string): ChatEventOf<"view_line"> => ({
+      type: "view_line",
+      index,
+      component: { id, type: "Divider" },
+    });
+    const html = (index: number, chunk: string): ChatEventOf<"html_delta"> => ({
+      type: "html_delta",
+      index,
+      delta: chunk,
+    });
+
+    it("notifies subscribers of every fragment kind without entering the replay buffer", () => {
       const store = createTaskStore();
       const task = store.create("t1");
       const seen: ChatStreamEvent[] = [];
       store.subscribe(task, (ev) => seen.push(ev));
-      store.pushPartial(task, deltaEvent(0, "Hel"));
-      store.pushPartial(task, deltaEvent(0, "lo"));
-      expect(seen).toEqual([deltaEvent(0, "Hel"), deltaEvent(0, "lo")]);
+      store.push(task, deltaEvent(0, "Hel"));
+      store.push(task, line(0, "root"));
+      store.push(task, html(0, "<p>a</p>\n"));
+      expect(seen).toEqual([deltaEvent(0, "Hel"), line(0, "root"), html(0, "<p>a</p>\n")]);
       expect(task.events).toEqual([]);
     });
 
-    it("hands a late subscriber the accumulated text as one fragment", () => {
+    it("buffers every other event", () => {
       const store = createTaskStore();
       const task = store.create("t1");
-      store.pushPartial(task, deltaEvent(0, "Hel"));
-      store.pushPartial(task, deltaEvent(0, "lo"));
-      expect(store.pendingPartials(task)).toEqual([deltaEvent(0, "Hello")]);
+      store.push(task, { type: "stderr", chunk: "x" });
+      store.push(task, textEvent("a"));
+      expect(task.events).toHaveLength(2);
     });
 
-    it("keeps fragments for different messages apart, in index order", () => {
+    it("replays the buffer, then each message's text, view lines and html", () => {
       const store = createTaskStore();
       const task = store.create("t1");
-      store.pushPartial(task, deltaEvent(1, "second"));
-      store.pushPartial(task, deltaEvent(0, "first"));
-      expect(store.pendingPartials(task)).toEqual([
-        deltaEvent(0, "first"),
-        deltaEvent(1, "second"),
+      store.push(task, { type: "stderr", chunk: "x" });
+      store.push(task, deltaEvent(0, "a"));
+      store.push(task, html(0, "x\n"));
+      store.push(task, line(0, "root"));
+      store.push(task, deltaEvent(0, "b"));
+      store.push(task, line(0, "s1"));
+      store.push(task, html(0, "y\n"));
+      expect(store.replay(task)).toEqual([
+        { type: "stderr", chunk: "x" },
+        deltaEvent(0, "ab"),
+        line(0, "root"),
+        line(0, "s1"),
+        html(0, "x\ny\n"),
       ]);
     });
 
-    // The completed message is in the replay buffer, so replaying its
-    // fragments too would render the text twice.
-    it("drops a message's fragments once its assistant_text is buffered", () => {
+    it("replays each message's view lines and html under its own index", () => {
       const store = createTaskStore();
       const task = store.create("t1");
-      store.pushPartial(task, deltaEvent(0, "Hello"));
+      store.push(task, line(1, "b"));
+      store.push(task, html(1, "two\n"));
+      store.push(task, line(0, "a"));
+      store.push(task, html(0, "one\n"));
+      expect(store.replay(task)).toEqual([line(0, "a"), html(0, "one\n"), line(1, "b"), html(1, "two\n")]);
+    });
+
+    it("replays messages in index order, skipping empty parts", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, deltaEvent(1, "second"));
+      store.push(task, deltaEvent(0, "first"));
+      expect(store.replay(task)).toEqual([deltaEvent(0, "first"), deltaEvent(1, "second")]);
+    });
+
+    // The completed message is in the replay buffer, so replaying its
+    // fragments too would render the content twice.
+    it("drops the fragments once a completed message is buffered", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, deltaEvent(0, "Hello"));
+      store.push(task, line(0, "root"));
+      store.push(task, html(0, "<p>a</p>\n"));
       store.push(task, textEvent("Hello"));
-      store.pushPartial(task, deltaEvent(1, "next"));
-      expect(store.pendingPartials(task)).toEqual([deltaEvent(1, "next")]);
+      expect(store.replay(task)).toEqual([textEvent("Hello")]);
+      store.push(task, deltaEvent(1, "next"));
+      expect(store.replay(task)).toEqual([textEvent("Hello"), deltaEvent(1, "next")]);
     });
 
     // A plan-only message streams its raw <proposed_plan> text as fragments;
     // the buffered plan event owns that content, so the fragments must go.
-    it("drops a message's fragments once its plan is buffered", () => {
+    it("drops the fragments once a plan, view or html is buffered", () => {
+      const plan: ChatStreamEvent = { type: "plan", planMarkdown: "# T\nBody.", title: "T" };
+      const view: ChatStreamEvent = { type: "view", spec: { components: [{ id: "root", type: "Divider" }] } };
+      const page: ChatStreamEvent = { type: "html", content: "<p>a</p>" };
+      for (const completed of [plan, view, page]) {
+        const store = createTaskStore();
+        const task = store.create("t1");
+        store.push(task, deltaEvent(0, "<proposed_plan>\n# T"));
+        store.push(task, completed);
+        expect(store.replay(task)).toEqual([completed]);
+      }
+    });
+
+    it("drops the fragments on completion", () => {
       const store = createTaskStore();
       const task = store.create("t1");
-      store.pushPartial(task, deltaEvent(0, "<proposed_plan>\n# T"));
-      store.push(task, { type: "plan", planMarkdown: "# T\nBody.", title: "T" });
-      expect(store.pendingPartials(task)).toEqual([]);
+      store.push(task, deltaEvent(0, "half"));
+      store.push(task, { type: "done", exitCode: 0 });
+      store.complete(task);
+      expect(store.replay(task)).toEqual([{ type: "done", exitCode: 0 }]);
     });
 
     it("ignores fragments after completion or through a stale handle", () => {
@@ -171,89 +223,44 @@ describe("createTaskStore", () => {
       const stale = store.create("t1");
       store.delete("t1");
       const replacement = store.create("t1");
-      store.pushPartial(stale, deltaEvent(0, "from old run"));
-      expect(store.pendingPartials(stale)).toEqual([]);
+      store.push(stale, deltaEvent(0, "from old run"));
+      expect(store.replay(stale)).toEqual([]);
+      expect(store.replay(replacement)).toEqual([]);
       store.complete(replacement);
-      store.pushPartial(replacement, deltaEvent(0, "late"));
-      expect(store.pendingPartials(replacement)).toEqual([]);
+      store.push(replacement, deltaEvent(0, "late"));
+      expect(store.replay(replacement)).toEqual([]);
     });
   });
 
-  describe("streamed view lines", () => {
-    const line = (
-      index: number,
-      id: string,
-    ): Extract<ChatStreamEvent, { type: "view_line" }> => ({
-      type: "view_line",
-      index,
-      component: { id, type: "Divider" },
-    });
-
-    it("notifies subscribers without entering the replay buffer", () => {
-      const store = createTaskStore();
-      const task = store.create("t1");
-      const seen: ChatStreamEvent[] = [];
-      store.subscribe(task, (ev) => seen.push(ev));
-      store.pushViewLine(task, line(0, "root"));
-      expect(seen).toEqual([line(0, "root")]);
-      expect(task.events).toEqual([]);
-    });
-
-    it("replays accumulated lines to a late subscriber in arrival order", () => {
-      const store = createTaskStore();
-      const task = store.create("t1");
-      store.pushViewLine(task, line(0, "root"));
-      store.pushViewLine(task, line(0, "s1"));
-      expect(store.pendingViewLines(task)).toEqual([line(0, "root"), line(0, "s1")]);
-    });
-
-    it("drops a message's lines once its view (or text) is buffered", () => {
-      const store = createTaskStore();
-      const task = store.create("t1");
-      store.pushViewLine(task, line(0, "root"));
-      store.push(task, {
-        type: "view",
-        spec: { components: [{ id: "root", type: "Divider" }] },
-      });
-      expect(store.pendingViewLines(task)).toEqual([]);
-    });
+  it("gives a stale handle an unsubscribe that does nothing", () => {
+    const store = createTaskStore();
+    const stale = store.create("t1");
+    store.delete("t1");
+    const replacement = store.create("t1");
+    const stray: ChatStreamEvent[] = [];
+    const unsub = store.subscribe(stale, (ev) => stray.push(ev));
+    expect(() => unsub()).not.toThrow();
+    store.push(replacement, textEvent("current"));
+    expect(stray).toEqual([]);
   });
 
-  describe("streamed html deltas", () => {
-    const delta = (
-      index: number,
-      chunk: string,
-    ): Extract<ChatStreamEvent, { type: "html_delta" }> => ({
-      type: "html_delta",
-      index,
-      delta: chunk,
-    });
-
-    it("notifies subscribers without entering the replay buffer", () => {
-      const store = createTaskStore();
+  it("does not let the completion timer keep the process alive", () => {
+    const unref = vi.fn();
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      const handle = realSetTimeout(fn, ms);
+      return Object.assign(handle, { unref });
+    }) as unknown as typeof setTimeout);
+    try {
+      const store = createTaskStore({ completeTtlMs: 1000 });
       const task = store.create("t1");
-      const seen: ChatStreamEvent[] = [];
-      store.subscribe(task, (ev) => seen.push(ev));
-      store.pushHtmlDelta(task, delta(0, "<p>a</p>\n"));
-      expect(seen).toEqual([delta(0, "<p>a</p>\n")]);
-      expect(task.events).toEqual([]);
-    });
-
-    it("hands a late subscriber the accumulated html as one delta per index", () => {
-      const store = createTaskStore();
-      const task = store.create("t1");
-      store.pushHtmlDelta(task, delta(0, "<p>a</p>\n"));
-      store.pushHtmlDelta(task, delta(0, "<p>b</p>\n"));
-      expect(store.pendingHtmlDeltas(task)).toEqual([delta(0, "<p>a</p>\n<p>b</p>\n")]);
-    });
-
-    it("drops a message's deltas once its html (or text) is buffered", () => {
-      const store = createTaskStore();
-      const task = store.create("t1");
-      store.pushHtmlDelta(task, delta(0, "<p>a</p>\n"));
-      store.push(task, { type: "html", content: "<p>a</p>" });
-      expect(store.pendingHtmlDeltas(task)).toEqual([]);
-    });
+      store.complete(task);
+      expect(unref).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(store.get("t1")).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("ignores pushes through a stale handle after delete and recreate", () => {

@@ -1,17 +1,17 @@
 /**
  * Fence-aware chunking for streamed assistant prose.
  *
- * A message may end with a generative-UI block (```agent-question```,
- * ```agent-controls```, ```agent-view```) that the *completed* message lifts
- * into its own event. Streaming such a block through verbatim would flash raw
- * JSON in the transcript a moment before the rendered card replaces it, so
- * the streamer stops emitting text at the opening fence.
+ * A message may end with a generative-UI block (one of `BLOCK_KINDS`) that
+ * the *completed* message lifts into its own event. Streaming such a block
+ * through verbatim would flash raw JSON in the transcript a moment before the
+ * rendered card replaces it, so the streamer stops emitting text at the
+ * opening fence.
  *
- * View blocks get a third behavior: while suppressed from the text stream,
- * each *completed line* inside the block is surfaced separately so the bridge
- * can stream validated components into a skeleton view. Question and controls
- * blocks stay fully suppressed — they render as one card, so partial delivery
- * has nothing to hydrate.
+ * Each kind's `stream` rule says what happens to its lines. A `view` block
+ * surfaces each *completed line* separately so the bridge can stream
+ * validated components into a skeleton view, and an `html` block surfaces its
+ * lines verbatim. A `hide` block (question, controls) stays fully suppressed:
+ * it renders as one card, so partial delivery has nothing to hydrate.
  *
  * The remaining job is not splitting a fence: a fragment can end mid-marker,
  * and ```` ``` ```` on its own tells us nothing until the info string that
@@ -25,17 +25,7 @@
  * so each push costs its own length, not the length of the message so far.
  */
 
-import { closingLine, fenceInfo } from "../block";
-import {
-  CONTROLS_BLOCK_NAME,
-  HTML_BLOCK_NAME,
-  LEGACY_CONTROLS_BLOCK_NAME,
-  LEGACY_QUESTION_BLOCK_NAME,
-  QUESTION_BLOCK_NAME,
-  VIEW_BLOCK_NAME,
-} from "../prompt";
-
-const FENCE = "```";
+import { BLOCK_KINDS, closingLine, FENCE, fenceInfo, type BlockKind } from "../block";
 
 /** A plan tag alone on its line, by the line rules of plan.ts's block match:
  * matched against one LF-terminated line at a time, so only an LF starts a
@@ -43,14 +33,9 @@ const FENCE = "```";
 const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
 
 /** Info strings whose block the completed message renders as a card. */
-const AGENT_BLOCK_NAMES: ReadonlySet<string> = new Set([
-  QUESTION_BLOCK_NAME,
-  CONTROLS_BLOCK_NAME,
-  VIEW_BLOCK_NAME,
-  HTML_BLOCK_NAME,
-  LEGACY_QUESTION_BLOCK_NAME,
-  LEGACY_CONTROLS_BLOCK_NAME,
-]);
+const KIND_BY_NAME: ReadonlyMap<string, BlockKind> = new Map(
+  Object.values(BLOCK_KINDS).map((kind) => [kind.name, kind]),
+);
 
 export interface TextStreamResult {
   /** The portion of the pushed text safe to emit as prose ("" when all of it
@@ -83,6 +68,8 @@ export function createTextDeltaStream(): TextDeltaStream {
    * nothing more (a question or controls block, or a view or html block that
    * has closed: the rest of the message is suppressed). */
   let mode: "prose" | "view" | "html" | "done" = "prose";
+  /** The kind of the block that left "prose" mode, once one has. */
+  let openKind: BlockKind | undefined;
   /** Where the message's first plan block stands, the only one a completed
    * message lifts. A closing tag after its opening tag closes it for good. */
   let plan: "before" | "open" | "closed" = "before";
@@ -148,9 +135,10 @@ export function createTextDeltaStream(): TextDeltaStream {
     if (mode === "prose") {
       if (head === FENCE && plan !== "open") {
         // The fence line was withheld whole; its info string says what opens.
-        const info = fenceInfo(text.slice(indent + FENCE.length));
-        if (AGENT_BLOCK_NAMES.has(info)) {
-          mode = info === VIEW_BLOCK_NAME ? "view" : info === HTML_BLOCK_NAME ? "html" : "done";
+        const kind = KIND_BY_NAME.get(fenceInfo(text.slice(indent + FENCE.length)));
+        if (kind) {
+          openKind = kind;
+          mode = kind.stream === "hide" ? "done" : kind.stream;
           return;
         }
         // An ordinary code block streams like any other prose.
@@ -161,9 +149,9 @@ export function createTextDeltaStream(): TextDeltaStream {
     }
     const content = text.replace(/\r$/, "");
     // The completed parser's closing rule: a bare ``` line closes either block
-    // (a content line like ```js opens a nested fence instead), and a view
-    // also closes at a record that ends in ```.
-    const close = closingLine(content, mode === "view");
+    // (a content line like ```js opens a nested fence instead), and a JSON
+    // block also closes at a record that ends in ```.
+    const close = closingLine(content, openKind?.json ?? false);
     if (close) {
       if (close.bodyTail.trim()) out.viewLines.push(close.bodyTail.trim());
       mode = "done";
@@ -206,6 +194,7 @@ export function createTextDeltaStream(): TextDeltaStream {
 
     reset() {
       mode = "prose";
+      openKind = undefined;
       plan = "before";
       resetLine();
     },

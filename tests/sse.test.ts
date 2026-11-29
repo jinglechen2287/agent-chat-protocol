@@ -3,7 +3,6 @@ import {
   PROTOCOL_VERSION,
   isTerminalEvent,
   threadTitleEvent,
-  threadTitleSnapshotEvent,
   type ChatStreamEvent,
 } from "../src/index";
 import {
@@ -292,12 +291,60 @@ describe("mapSseToChatEvent", () => {
       { questions: [{ question: "Q?", options: [] }] },
       { questions: [{ question: "Q?", options: ["A"], multi: "yes" }] },
       { questions: [{ question: 3, options: ["A"] }] },
-      { multi: "yes" },
     ]) {
       expect(
         mapSseToChatEvent({ event: "question", data: { question: "Which?", options: ["A"], ...extra } }),
       ).toEqual({ type: "question", question: "Which?", options: ["A"] });
     }
+  });
+
+  it("normalizes options by the question block's rules", () => {
+    expect(
+      mapSseToChatEvent({ event: "question", data: { question: "Which?", options: [" A ", "A", "B"] } }),
+    ).toEqual({ type: "question", question: "Which?", options: ["A", "B"] });
+  });
+
+  it("trims the question, skips unusable options, and caps them at eight", () => {
+    const options = [" A ", 1, "", "x".repeat(501), "B", "C", "D", "E", "F", "G", "H", "I"];
+    expect(
+      mapSseToChatEvent({ event: "question", data: { question: "  Which?  ", options } }),
+    ).toEqual({ type: "question", question: "Which?", options: ["A", "B", "C", "D", "E", "F", "G", "H"] });
+  });
+
+  it("rejects a blank or over-long question", () => {
+    for (const question of ["   ", "q".repeat(501)]) {
+      expect(mapSseToChatEvent({ event: "question", data: { question, options: ["A"] } })).toBeNull();
+    }
+  });
+
+  it("normalizes every entry of a form's question list", () => {
+    expect(
+      mapSseToChatEvent({
+        event: "question",
+        data: {
+          question: "Where?",
+          options: ["A"],
+          questions: [
+            { question: " Where? ", options: ["A", " A "] },
+            { question: "Which?", options: [" B ", "C"], multi: true },
+          ],
+        },
+      }),
+    ).toEqual({
+      type: "question",
+      question: "Where?",
+      options: ["A"],
+      questions: [
+        { question: "Where?", options: ["A"] },
+        { question: "Which?", options: ["B", "C"], multi: true },
+      ],
+    });
+  });
+
+  it("rejects a question whose own multi is not a boolean", () => {
+    expect(
+      mapSseToChatEvent({ event: "question", data: { question: "Which?", options: ["A"], multi: "yes" } }),
+    ).toBeNull();
   });
 
   it("rejects a question with no usable options", () => {
@@ -608,83 +655,17 @@ describe("mapSseToChatEvent", () => {
     ).toBeNull();
   });
 
-  it("carries the title state a thread_title snapshot asks clients to persist", () => {
+  it("reads only the title from an older server's thread_title", () => {
     expect(
       mapSseToChatEvent({
         event: "thread_title",
-        data: {
-          title: "Fix login redirect",
-          overarchingTask: "Repair the post-login redirect for expired sessions.",
-          pivotCandidate: "Rewrite the signup form.",
-        },
+        data: { title: "Fix login", overarchingTask: "x", pivotCandidate: null },
       }),
-    ).toEqual({
-      type: "thread_title",
-      title: "Fix login redirect",
-      overarchingTask: "Repair the post-login redirect for expired sessions.",
-      pivotCandidate: "Rewrite the signup form.",
-    });
+    ).toEqual({ type: "thread_title", title: "Fix login" });
   });
 
-  it("omits title state a thread_title snapshot leaves out", () => {
-    expect(
-      mapSseToChatEvent({
-        event: "thread_title",
-        data: {
-          title: "Fix login redirect",
-          overarchingTask: "Repair the post-login redirect for expired sessions.",
-        },
-      }),
-    ).toEqual({
-      type: "thread_title",
-      title: "Fix login redirect",
-      overarchingTask: "Repair the post-login redirect for expired sessions.",
-    });
-  });
-
-  it("passes an explicit null through as a clear statement", () => {
-    expect(
-      mapSseToChatEvent({
-        event: "thread_title",
-        data: { title: "Fix login redirect", overarchingTask: null },
-      }),
-    ).toEqual({
-      type: "thread_title",
-      title: "Fix login redirect",
-      overarchingTask: null,
-    });
-  });
-
-  it("salvages the rename when a thread_title's title state is unusable", () => {
-    expect(
-      mapSseToChatEvent({
-        event: "thread_title",
-        data: { title: "Fix login redirect", overarchingTask: "   " },
-      }),
-    ).toEqual({ type: "thread_title", title: "Fix login redirect" });
-    expect(
-      mapSseToChatEvent({
-        event: "thread_title",
-        data: { title: "Fix login redirect", pivotCandidate: 7 },
-      }),
-    ).toEqual({ type: "thread_title", title: "Fix login redirect" });
-  });
-
-  it("threadTitleEvent leaves an empty field off and keeps a null clear", () => {
-    expect(
-      threadTitleEvent({ title: "T", overarchingTask: "", pivotCandidate: null }),
-    ).toEqual({ type: "thread_title", title: "T", pivotCandidate: null });
-  });
-
-  it("threadTitleSnapshotEvent states every field, folding a dropped one to null", () => {
-    expect(
-      threadTitleSnapshotEvent({ title: "T", overarchingTask: "Keep the build green" }),
-    ).toEqual({
-      type: "thread_title",
-      title: "T",
-      overarchingTask: "Keep the build green",
-      pivotCandidate: null,
-    });
+  it("threadTitleEvent builds the event from a title", () => {
+    expect(threadTitleEvent({ title: "T" })).toEqual({ type: "thread_title", title: "T" });
   });
 
   it("rejects context_usage without a numeric contextTokens", () => {
@@ -816,18 +797,6 @@ describe("encode/decode round trip", () => {
     },
     { type: "context_usage", contextTokens: 4004 },
     { type: "thread_title", title: "Fix login redirect" },
-    {
-      type: "thread_title",
-      title: "Fix login redirect",
-      overarchingTask: "Repair the post-login redirect for expired sessions.",
-      pivotCandidate: "Rewrite the signup form.",
-    },
-    {
-      type: "thread_title",
-      title: "Fix login redirect",
-      overarchingTask: "Repair the post-login redirect for expired sessions.",
-      pivotCandidate: null,
-    },
     {
       type: "background_agent_updated",
       agent: {

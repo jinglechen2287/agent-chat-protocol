@@ -12,13 +12,10 @@
  * `mapEvent` option of `consumeSseResponse`) lifts into a richer spec. A
  * client that doesn't understand an extension renders the widgets and the
  * Apply round-trip and ignores the rest.
- *
- * The legacy `carve-controls` fence is accepted during migration.
  */
 
-import { extractBlock, fencedBlockFinder } from "./block";
-import { definedProps, isRecord } from "./guards";
-import { CONTROLS_BLOCK_NAME, LEGACY_CONTROLS_BLOCK_NAME } from "./prompt";
+import { BLOCK_KINDS, extractBlock, fencedBlockFinder } from "./block";
+import { definedProps, ID_PATTERN, isFiniteNumber, isRecord, parseJson } from "./guards";
 
 export interface SliderControl {
   id: string;
@@ -65,8 +62,6 @@ const MAX_SELECT_OPTIONS = 12;
 const MAX_LABEL_LENGTH = 40;
 const MAX_TITLE_LENGTH = 60;
 
-const ID_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
-
 /**
  * Validates an unknown JSON value into the core ControlsSpec. Any violation
  * returns null — malformed blocks are left in the message as plain text.
@@ -107,7 +102,7 @@ function validateControl(value: unknown): Control | null {
   if (!isRecord(value)) return null;
   const obj = value;
 
-  if (typeof obj.id !== "string" || !ID_RE.test(obj.id)) return null;
+  if (typeof obj.id !== "string" || !ID_PATTERN.test(obj.id)) return null;
   if (typeof obj.label !== "string") return null;
   const label = obj.label.trim();
   if (!label || label.length > MAX_LABEL_LENGTH) return null;
@@ -115,23 +110,15 @@ function validateControl(value: unknown): Control | null {
   switch (obj.type) {
     case "slider": {
       const { min, max, step, value: initial } = obj;
-      if (typeof min !== "number" || !Number.isFinite(min)) return null;
-      if (typeof max !== "number" || !Number.isFinite(max)) return null;
-      if (min >= max) return null;
-      let stepOut: number | undefined;
-      if (step !== undefined) {
-        if (typeof step !== "number" || !Number.isFinite(step) || step <= 0) {
-          return null;
-        }
-        stepOut = step;
-      }
+      if (!isFiniteNumber(min) || !isFiniteNumber(max) || min >= max) return null;
+      if (step !== undefined && (!isFiniteNumber(step) || step <= 0)) return null;
       let unit: string | undefined;
       if (obj.unit !== undefined) {
         if (typeof obj.unit !== "string") return null;
         const trimmed = obj.unit.trim();
         if (trimmed) unit = trimmed;
       }
-      if (typeof initial !== "number" || !Number.isFinite(initial)) return null;
+      if (!isFiniteNumber(initial)) return null;
       const clamped = Math.min(max, Math.max(min, initial));
       return {
         id: obj.id,
@@ -139,7 +126,7 @@ function validateControl(value: unknown): Control | null {
         label,
         min,
         max,
-        ...definedProps({ step: stepOut, unit }),
+        ...definedProps({ step, unit }),
         value: clamped,
       };
     }
@@ -207,7 +194,7 @@ export interface ParsedControlsText<TSpec extends ControlsSpec = ControlsSpec> {
   controls: TSpec | null;
 }
 
-const findBlock = fencedBlockFinder([CONTROLS_BLOCK_NAME, LEGACY_CONTROLS_BLOCK_NAME], true);
+const findBlock = fencedBlockFinder(BLOCK_KINDS.controls);
 
 /**
  * Extracts the first controls block. `validate` defaults to the core
@@ -228,13 +215,8 @@ export function parseControlsBlock<TSpec extends ControlsSpec = ControlsSpec>(
   ) => TSpec | null,
 ): ParsedControlsText<TSpec> {
   const { text, value } = extractBlock(raw, findBlock, (body) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body.trim());
-    } catch {
-      return null;
-    }
-    return validate(parsed);
+    const parsed = parseJson(body.trim());
+    return parsed.ok ? validate(parsed.value) : null;
   });
   return { text, controls: value };
 }
