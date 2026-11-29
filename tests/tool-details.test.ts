@@ -190,3 +190,64 @@ describe("toolCallDetails", () => {
     expect(toolCallDetails({ name: "Bash", input: { command: "  " } })).toEqual([]);
   });
 });
+
+// Shapes from agent-cli-runner's agy tests: the runner gives agy's tools
+// Claude's names but passes agy's own input fields.
+describe("agy tool calls", () => {
+  it("reads a subagent call's role and type", () => {
+    expect(
+      toolCallDetails({
+        name: "Agent",
+        summary: "Fast Worker",
+        input: { Role: "Fast Worker", Prompt: "p", TypeName: "self" },
+      }),
+    ).toEqual([
+      { label: "Task", value: "Fast Worker" },
+      { label: "Agent", value: "self" },
+    ]);
+  });
+
+  it("prefers Claude's field, and falls through a blank or non-string one", () => {
+    expect(
+      toolCallDetails({
+        name: "Agent",
+        input: { description: "Map it", Role: "Fast Worker", subagent_type: "Explore", TypeName: "self" },
+      }),
+    ).toEqual([
+      { label: "Task", value: "Map it" },
+      { label: "Agent", value: "Explore" },
+    ]);
+    expect(
+      toolCallDetails({
+        name: "Agent",
+        input: { description: "  ", Role: "Fast Worker", subagent_type: 5, TypeName: "self" },
+      }),
+    ).toEqual([
+      { label: "Task", value: "Fast Worker" },
+      { label: "Agent", value: "self" },
+    ]);
+  });
+
+  it("shows a command from the summary the runner sets", () => {
+    expect(
+      toolCallDetails({ name: "Bash", summary: "sleep 8", input: { CommandLine: "sleep 8" } }),
+    ).toEqual([{ label: "Command", value: "sleep 8" }]);
+  });
+
+  it("shows one row per plan step", () => {
+    expect(
+      toolCallDetails({
+        name: "TodoWrite",
+        summary: "1 of 2 done",
+        planItems: [
+          { text: "a", status: "completed" },
+          { text: "b", status: "in_progress" },
+        ],
+        input: { entries: [] },
+      }),
+    ).toEqual([
+      { label: "Completed", value: "a" },
+      { label: "In progress", value: "b" },
+    ]);
+  });
+});

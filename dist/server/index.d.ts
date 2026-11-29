@@ -1,4 +1,4 @@
-import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as normalizeChatTitle, K as ChatTitleMessage, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, b as threadTitleEvent, g as ToolCallDetail, h as ThreadTitleEvent, j as ControlsSpec, q as fallbackChatTitle, s as ChatStreamEvent, v as ToolTaskMetadata } from "../events-D1mBA7cU.js";
+import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as normalizeChatTitle, K as ChatTitleMessage, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, b as threadTitleEvent, g as ToolCallDetail, h as ThreadTitleEvent, j as ControlsSpec, q as fallbackChatTitle, s as ChatStreamEvent, v as ToolTaskMetadata } from "../events-Bw0vEvK0.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/bridge.d.ts
 interface ChatEventBridgeOptions {

@@ -1,4 +1,4 @@
-import { A as ControlValues, B as QuestionItem, C as VIEW_PROMPT, D as validateViewSpec, E as parseViewBlock, F as initialControlValues, G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, H as formatQuestionAnswers, I as parseControlsBlock, J as normalizeChatTitle, K as ChatTitleMessage, L as validateControls, M as ParsedControlsText, N as SelectControl, O as ColorControl, P as SliderControl, R as valuesEqual, S as VIEW_CATALOG, T as ViewSpec, U as parseQuestionBlock, V as QuestionSpec, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, _ as ToolPlanItem, a as BackgroundAgentStatus, b as threadTitleEvent, c as CompactionPhase, d as McpElicitationAction, f as McpServerStatus, g as ToolCallDetail, h as ThreadTitleEvent, i as BackgroundAgentProgress, j as ControlsSpec, k as Control, l as CompactionTrigger, m as PendingMessage, n as AttachmentRef, o as ChatEventOf, p as PROTOCOL_VERSION, q as fallbackChatTitle, r as BackgroundAgent, s as ChatStreamEvent, t as AbortReason, u as McpElicitation, v as ToolTaskMetadata, w as ViewComponent, x as ParsedViewText, y as isTerminalEvent, z as ParsedQuestionText } from "./events-D1mBA7cU.js";
+import { A as ControlValues, B as QuestionItem, C as VIEW_PROMPT, D as validateViewSpec, E as parseViewBlock, F as initialControlValues, G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, H as formatQuestionAnswers, I as parseControlsBlock, J as normalizeChatTitle, K as ChatTitleMessage, L as validateControls, M as ParsedControlsText, N as SelectControl, O as ColorControl, P as SliderControl, R as valuesEqual, S as VIEW_CATALOG, T as ViewSpec, U as parseQuestionBlock, V as QuestionSpec, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, _ as ToolPlanItem, a as BackgroundAgentStatus, b as threadTitleEvent, c as CompactionPhase, d as McpElicitationAction, f as McpServerStatus, g as ToolCallDetail, h as ThreadTitleEvent, i as BackgroundAgentProgress, j as ControlsSpec, k as Control, l as CompactionTrigger, m as PendingMessage, n as AttachmentRef, o as ChatEventOf, p as PROTOCOL_VERSION, q as fallbackChatTitle, r as BackgroundAgent, s as ChatStreamEvent, t as AbortReason, u as McpElicitation, v as ToolTaskMetadata, w as ViewComponent, x as ParsedViewText, y as isTerminalEvent, z as ParsedQuestionText } from "./events-Bw0vEvK0.js";
 //#region src/sse.d.ts
 /** One decoded SSE frame: the `event:` name and the JSON-parsed `data:`
  * payload (left as a string when it isn't valid JSON). */
@@ -158,7 +158,8 @@ declare function parseHtmlBlock(raw: string): ParsedHtmlText;
  * The emit side of the generative-UI grammar: the prompt section that teaches
  * an agent when and how to end a message with an ```agent-question``` block.
  * Apps append it to their system prompt (Claude `--append-system-prompt`,
- * Codex `developerInstructions`) so the grammar survives long conversations
+ * agy `appendSystemPrompt`, Codex `developerInstructions`) so the grammar
+ * survives long conversations
  * where early user messages get compacted away.
  *
  * Kept in this package alongside the parse-side (parseQuestionBlock) so the
@@ -180,17 +181,18 @@ declare const BUILD_PROMPT: string;
  * nothing, and end the final message with a `<proposed_plan>` block that the
  * client lifts into a plan card (see plan.ts for the parse side).
  *
- * Written for headless turns on either provider. Claude runs it in the `plan`
+ * Written for headless turns on any provider. Claude runs it in the `plan`
  * permission mode, where a headless session has no approval channel behind
  * ExitPlanMode (without this contract the model hunts for it); Codex runs it
- * under a read-only sandbox policy. The prompt is what aligns both on one
- * plan-delivery channel. */
+ * under a read-only sandbox policy; agy runs it in its `plan` mode. The prompt
+ * is what aligns them on one plan-delivery channel. */
 declare const PLAN_PROMPT: string;
 /** Teaches a chat-mode turn its contract: it can read, search, and run commands
- * but not edit files. The host enforces that: a Claude host with a tool guard on
- * the file tools and an OS sandbox on the shell, Codex with a read-only turn
- * sandbox. It uses the question block, so a host sends {@link QUESTION_PROMPT}
- * too. No parse side exists: the reply is ordinary assistant text. */
+ * but not edit files. The host enforces that on whichever provider it runs: a
+ * Claude host with a tool guard on the file tools and an OS sandbox on the
+ * shell, Codex with a read-only turn sandbox, for example. It uses the
+ * question block, so a host sends {@link QUESTION_PROMPT} too. No parse side
+ * exists: the reply is ordinary assistant text. */
 declare const CHAT_PROMPT: string;
 /** Teaches the clarifying-question block. Framework- and DOM-agnostic. */
 declare const QUESTION_PROMPT: string;

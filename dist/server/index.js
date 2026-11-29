@@ -53,6 +53,9 @@ function codexFileChanges(input) {
 }
 /** A row read straight from one input key. */
 const key = (label, name) => [label, (input) => input[name]];
+/** A row read from the first of `names` that holds text: a blank or
+* non-string value falls through to the next name. */
+const firstKey = (label, ...names) => [label, (input) => names.map((name) => text(input[name])).find((value) => value !== void 0)];
 const FILE_TOOL = {
 	fallback: "File",
 	fields: [key("File", "file_path")]
@@ -63,7 +66,7 @@ const SEARCH_TOOL = {
 };
 const AGENT_TOOL = {
 	fallback: "Task",
-	fields: [key("Task", "description"), key("Agent", "subagent_type")]
+	fields: [firstKey("Task", "description", "Role"), firstKey("Agent", "subagent_type", "TypeName")]
 };
 /** Every tool with curated rows. Any other tool shows its summary under
 * "Details". */

@@ -32,7 +32,7 @@ export interface ToolTaskMetadata {
   status?: string;
 }
 
-/** One provider-normalized step from a Codex plan/todo snapshot. */
+/** One provider-normalized step from a Codex or agy plan/todo snapshot. */
 export interface ToolPlanItem {
   text: string;
   status: string;

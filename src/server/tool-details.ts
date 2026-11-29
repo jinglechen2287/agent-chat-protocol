@@ -76,6 +76,11 @@ type Field = readonly [label: string, read: (input: Record<string, unknown>) => 
 /** A row read straight from one input key. */
 const key = (label: string, name: string): Field => [label, (input) => input[name]];
 
+/** A row read from the first of `names` that holds text: a blank or
+ * non-string value falls through to the next name. */
+const firstKey = (label: string, ...names: string[]): Field =>
+  [label, (input) => names.map((name) => text(input[name])).find((value) => value !== undefined)];
+
 /** What the transcript keeps for a tool: its rows, and the label its summary
  * gets when no row has a value. */
 interface ToolShape {
@@ -85,9 +90,10 @@ interface ToolShape {
 
 const FILE_TOOL: ToolShape = { fallback: "File", fields: [key("File", "file_path")] };
 const SEARCH_TOOL: ToolShape = { fallback: "Pattern", fields: [key("Pattern", "pattern"), key("Path", "path")] };
+// Claude names the fields description/subagent_type; agy names them Role/TypeName.
 const AGENT_TOOL: ToolShape = {
   fallback: "Task",
-  fields: [key("Task", "description"), key("Agent", "subagent_type")],
+  fields: [firstKey("Task", "description", "Role"), firstKey("Agent", "subagent_type", "TypeName")],
 };
 
 /** Every tool with curated rows. Any other tool shows its summary under

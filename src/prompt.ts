@@ -2,7 +2,8 @@
  * The emit side of the generative-UI grammar: the prompt section that teaches
  * an agent when and how to end a message with an ```agent-question``` block.
  * Apps append it to their system prompt (Claude `--append-system-prompt`,
- * Codex `developerInstructions`) so the grammar survives long conversations
+ * agy `appendSystemPrompt`, Codex `developerInstructions`) so the grammar
+ * survives long conversations
  * where early user messages get compacted away.
  *
  * Kept in this package alongside the parse-side (parseQuestionBlock) so the
@@ -30,11 +31,11 @@ export const BUILD_PROMPT: string =
  * nothing, and end the final message with a `<proposed_plan>` block that the
  * client lifts into a plan card (see plan.ts for the parse side).
  *
- * Written for headless turns on either provider. Claude runs it in the `plan`
+ * Written for headless turns on any provider. Claude runs it in the `plan`
  * permission mode, where a headless session has no approval channel behind
  * ExitPlanMode (without this contract the model hunts for it); Codex runs it
- * under a read-only sandbox policy. The prompt is what aligns both on one
- * plan-delivery channel. */
+ * under a read-only sandbox policy; agy runs it in its `plan` mode. The prompt
+ * is what aligns them on one plan-delivery channel. */
 export const PLAN_PROMPT: string = [
   "## Plan mode",
   "",
@@ -56,10 +57,11 @@ export const PLAN_PROMPT: string = [
 ].join("\n");
 
 /** Teaches a chat-mode turn its contract: it can read, search, and run commands
- * but not edit files. The host enforces that: a Claude host with a tool guard on
- * the file tools and an OS sandbox on the shell, Codex with a read-only turn
- * sandbox. It uses the question block, so a host sends {@link QUESTION_PROMPT}
- * too. No parse side exists: the reply is ordinary assistant text. */
+ * but not edit files. The host enforces that on whichever provider it runs: a
+ * Claude host with a tool guard on the file tools and an OS sandbox on the
+ * shell, Codex with a read-only turn sandbox, for example. It uses the
+ * question block, so a host sends {@link QUESTION_PROMPT} too. No parse side
+ * exists: the reply is ordinary assistant text. */
 export const CHAT_PROMPT: string = [
   "## Chat mode",
   "",

@@ -2,7 +2,7 @@
 
 A framework-agnostic contract for rendering an agent turn as a live, interactive chat: the streaming event grammar, the SSE codec, the generative-UI vocabulary, and the rendering rules that make them mean something.
 
-Sits between [`agent-cli-runner`](https://github.com/jinglechen2287/agent-cli-runner) (spawns the Claude Code / Codex CLIs and streams callbacks) and each app's own rendering layer. Multiple frontends — a SolidJS studio, a React phone app, a Telegram bot — implement this one contract and deliver the same chat UX without re-deriving the protocol.
+Sits between [`agent-cli-runner`](https://github.com/jinglechen2287/agent-cli-runner) (spawns the Claude Code, Codex and agy CLIs and streams callbacks) and each app's own rendering layer. Multiple frontends — a SolidJS studio, a React phone app, a Telegram bot — implement this one contract and deliver the same chat UX without re-deriving the protocol.
 
 ```
 Layer 3 — Rendering (per app: SolidJS / React / bot — not in this package)
@@ -33,7 +33,7 @@ A turn is a stream of `ChatStreamEvent`s. Protocol version: `PROTOCOL_VERSION = 
 | `session_started` | `sessionId`, `protocolVersion?` | |
 | `assistant_text` | `text` | |
 | `assistant_text_delta` | `index`, `delta` | Best-effort fragments of the message `assistant_text` will deliver; never persisted. |
-| `tool_use` | `name`, `summary?`, `details?: {label, value}[]`, `task?`, `plan?` | `task` correlates task-management calls by ID; `plan` carries Codex step/status snapshots. |
+| `tool_use` | `name`, `summary?`, `details?: {label, value}[]`, `task?`, `plan?` | `task` correlates task-management calls by ID; `plan` carries Codex and agy step/status snapshots. |
 | `question` | `question`, `options: string[]`, `multi?`, `questions?: QuestionItem[]` | `questions` makes the card a form. |
 | `plan` | `planMarkdown`, `title: string \| null` | A proposed implementation plan (a `<proposed_plan>` block body) from a plan-mode turn. |
 | `controls` | `spec: ControlsSpec` | |
@@ -64,7 +64,7 @@ What a conforming client MUST do per event. The same text lives as TSDoc on the 
 - **`session_started`** — persist `sessionId` and send it with the next turn request to continue the conversation. A second occurrence with a different id supersedes the first. Not emitted on resumed turns (the client already holds the id it resumed with).
 - **`assistant_text`** — render as sanitized GitHub-flavored markdown. Multiple occurrences are separate messages in order, not fragments to concatenate.
 - **`assistant_text_delta`** — append `delta` to a scratch buffer for `index` (assistant messages within the turn, counted from 0) and MAY render that buffer as in-progress prose. Discard the buffer when the `assistant_text` for the same index arrives: that event is the transcript message and a fragment buffer is never one, so it MUST NOT be persisted or counted as a replayed message. Fragments are best-effort — they stop at a generative-UI block so its raw markup never precedes the rendered card, and a turn may deliver an `assistant_text` with no preceding fragments at all.
-- **`tool_use`** — show at least `name` inline in the transcript, in stream order relative to text (this is the visible tool trace: "Read `api.ts`", "Bash `bun test`"). `summary` is an optional concise description and `details` are optional curated label/value metadata. Task-management calls may also carry `task: { id?, subject?, status? }`, allowing clients to resolve a later update to the earlier task subject. Codex plan updates may carry `plan: { text, status }[]`; clients can render every step while `details` provides the provider-neutral expanded rows. A client MUST preserve every event and its stream order. No tool output is carried — this traces what ran, not results.
+- **`tool_use`** — show at least `name` inline in the transcript, in stream order relative to text (this is the visible tool trace: "Read `api.ts`", "Bash `bun test`"). `summary` is an optional concise description and `details` are optional curated label/value metadata. Task-management calls may also carry `task: { id?, subject?, status? }`, allowing clients to resolve a later update to the earlier task subject. Codex and agy plan updates may carry `plan: { text, status }[]`; clients can render every step while `details` provides the provider-neutral expanded rows. A client MUST preserve every event and its stream order. No tool output is carried — this traces what ran, not results.
 - **`question`** — render `options` as selectable choices. The chosen option's label (or a typed free-text reply) is sent **verbatim as the next user turn** — there is no special reply channel. Selecting marks the card answered locally. With `questions` (several questions, or a multi-select one) the card is a form: render every question, take several picks where `multi` is set and a typed answer for any of them, and send all the answers at once as one user turn formatted by `formatQuestionAnswers` (`1. Question → Answer`, `; ` between picks, `(skipped)` for one left). `question` and `options` always hold the first question, so a client that ignores `questions` still renders it.
 - **`plan`** — a proposed implementation plan from a plan-mode turn: the body of a `<proposed_plan>` block, lifted by `parseProposedPlan` and stripped from the surrounding prose. Render `planMarkdown` as sanitized GitHub-flavored markdown (like `assistant_text`, it is agent output — unsafe raw HTML and URL schemes must not reach the DOM), ideally as a distinct plan card (`title` is the plan's first heading, for compact headers). Offer the round-trip `PLAN_PROMPT` promises the agent: user feedback is sent as a further plan-mode turn to refine the plan, and an approval sends the plan text back **verbatim** as an implement request outside plan mode — the plan travels in the message, so implementation does not depend on session memory. The event is a transcript message alongside `assistant_text`. Tags rather than a fence, deliberately: plan markdown legitimately contains code fences, and unknown-HTML-dropping markdown renderers keep the raw tag invisible while the plan streams as prose.
 - **`controls`** — render each control as an input seeded with its `value` (`slider` → range input with `min`/`max`/`step`, `color` → color picker, `select` → dropdown). On Apply, send an **app-defined message composed from the final values** as the next user turn (carve composes CSS declarations; a simpler app can send `id: value` pairs). Apps may extend the spec with extra fields via the validator seams below — a client that doesn't understand an extension renders the widgets + Apply round-trip and ignores the rest. A panel is retired by the next user message, whatever it is.
@@ -128,7 +128,7 @@ Wire notes: the SSE `event:` name is the union's `type`; the `data:` payload is 
 
 The agent emits interactive widgets by ending a message with a fenced block. Both sides of that grammar live here so they can't drift:
 
-**Emit side** — append the question prompt section to your system prompt (Claude `appendSystemPrompt`, Codex `developerInstructions`):
+**Emit side** — append the question prompt section to your system prompt (Claude and agy `appendSystemPrompt`, Codex `developerInstructions`):
 
 ```ts
 import { QUESTION_PROMPT, CONTROLS_BLOCK_NAME } from "agent-chat-protocol";
@@ -136,7 +136,7 @@ import { QUESTION_PROMPT, CONTROLS_BLOCK_NAME } from "agent-chat-protocol";
 
 Controls emission guidance is **app-authored**: what the controls tune is an app concern (carve's is CSS), so each app writes its own controls prompt section, using `CONTROLS_BLOCK_NAME` as the fence and the core widget schema this package validates.
 
-Three mode prompt sections ship alongside the grammar prompts: `PLAN_PROMPT` teaches a plan-mode turn to research read-only and deliver a `<proposed_plan>` block, `CHAT_PROMPT` teaches a chat-mode turn that can read, search, and run commands but not edit files, and `BUILD_PROMPT` tells a full-access turn that limits from earlier turns' modes are over. All are written for headless CLI turns on either provider; the host supplies the matching enforcement (Claude permission modes, hooks, and sandbox settings; a Codex turn sandbox). `CHAT_PROMPT` tells the agent to ask with a question block, so send `QUESTION_PROMPT` with it.
+Three mode prompt sections ship alongside the grammar prompts: `PLAN_PROMPT` teaches a plan-mode turn to research read-only and deliver a `<proposed_plan>` block, `CHAT_PROMPT` teaches a chat-mode turn that can read, search, and run commands but not edit files, and `BUILD_PROMPT` tells a full-access turn that limits from earlier turns' modes are over. All are written for headless CLI turns on any provider; the host supplies the matching enforcement (Claude permission modes, hooks, and sandbox settings; a Codex turn sandbox; agy has no read-only turn of its own, so a host combines its `mode`, which includes `plan`, with `onPermissionRequest`). `CHAT_PROMPT` tells the agent to ask with a question block, so send `QUESTION_PROMPT` with it.
 
 **Parse side** — the bridge does this for you; standalone:
 
@@ -279,7 +279,7 @@ message kinds (a plan contributes its markdown) and pass `{role, text}` pairs.
 
 - **Types + functions, not a framework.** No view layer ships here; rendering is Layer 3, per app.
 - **One runtime dependency: `zod`**, used for spec validation in both entries. `agent-cli-runner` is a (type-only) peer of the server entry.
-- **Provider-neutral wire contract.** Stream events carry no Claude- or Codex-specific shape. The optional server title helper deliberately centralizes the shared CLI model policy behind an injected runner.
+- **Provider-neutral wire contract.** Stream events carry no Claude-, Codex- or agy-specific shape. The optional server title helper deliberately centralizes the shared CLI model policy behind an injected runner.
 - **Strict ESM**, built with tsdown; `dist/` committed for `github:` installs.
 
 ## Migrating to 0.9.0

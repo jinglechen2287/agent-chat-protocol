@@ -578,7 +578,7 @@ interface ToolTaskMetadata {
   subject?: string;
   status?: string;
 }
-/** One provider-normalized step from a Codex plan/todo snapshot. */
+/** One provider-normalized step from a Codex or agy plan/todo snapshot. */
 interface ToolPlanItem {
   text: string;
   status: string;
@@ -981,4 +981,4 @@ declare function threadTitleEvent(state: {
 }): ThreadTitleEvent;
 //#endregion
 export { ControlValues as A, QuestionItem as B, VIEW_PROMPT as C, validateViewSpec as D, parseViewBlock as E, initialControlValues as F, CHAT_TITLE_RECENT_MESSAGE_LIMIT as G, formatQuestionAnswers as H, parseControlsBlock as I, normalizeChatTitle as J, ChatTitleMessage as K, validateControls as L, ParsedControlsText as M, SelectControl as N, ColorControl as O, SliderControl as P, valuesEqual as R, VIEW_CATALOG as S, ViewSpec as T, parseQuestionBlock as U, QuestionSpec as V, CHAT_TITLE_MAX_LENGTH as W, truncateChatTitle as X, toChatTitleMessages as Y, ToolPlanItem as _, BackgroundAgentStatus as a, threadTitleEvent as b, CompactionPhase as c, McpElicitationAction as d, McpServerStatus as f, ToolCallDetail as g, ThreadTitleEvent as h, BackgroundAgentProgress as i, ControlsSpec as j, Control as k, CompactionTrigger as l, PendingMessage as m, AttachmentRef as n, ChatEventOf as o, PROTOCOL_VERSION as p, fallbackChatTitle as q, BackgroundAgent as r, ChatStreamEvent as s, AbortReason as t, McpElicitation as u, ToolTaskMetadata as v, ViewComponent as w, ParsedViewText as x, isTerminalEvent as y, ParsedQuestionText as z };
-//# sourceMappingURL=events-D1mBA7cU.d.ts.map
+//# sourceMappingURL=events-Bw0vEvK0.d.ts.map
