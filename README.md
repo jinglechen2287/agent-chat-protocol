@@ -209,7 +209,7 @@ function stream(task, write: (chunk: string) => void) {
 
 `createThreadTitleGenerator` provides one shared, opt-in policy for apps that
 use the Claude Code, Codex and agy CLI stack: Claude uses `haiku`, Codex uses
-`gpt-5.6-luna`, agy uses `gemini-3.8-flash`, and all three use low effort in an
+`gpt-5.6-luna`, agy uses `gemini-4-hydrogen`, and all three use low effort in an
 isolated run. The helper owns the
 prompt, bounded input, normalization, and heuristic fallback; the app injects
 its runner so this package never starts a process or triggers billable work by

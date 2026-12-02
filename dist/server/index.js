@@ -816,7 +816,7 @@ function section(tag, body) {
 const CHAT_TITLE_MODELS = {
 	claude: "haiku",
 	codex: "gpt-5.6-luna",
-	agy: "gemini-3.8-flash"
+	agy: "gemini-4-hydrogen"
 };
 const DEFAULT_TITLE_TIMEOUT_MS = 1e4;
 const DEFAULT_TITLE_MAX_INPUT_CHARS = 4e3;
