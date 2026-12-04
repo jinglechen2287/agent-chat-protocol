@@ -37,6 +37,7 @@ describe("thread title generation", () => {
     ["claude", "haiku"],
     ["codex", "gpt-5.6-luna"],
     ["agy", "gemini-4-hydrogen"],
+    ["opencode", "default"],
   ] as const)("runs the shared %s model isolated at low effort", async (provider, model) => {
     const run = runner('{"title":"Fix login button on iOS","needsRefinement":false}');
     const generate = createThreadTitleGenerator({ run, timeoutMs: 7_500 });

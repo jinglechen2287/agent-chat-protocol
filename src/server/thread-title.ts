@@ -28,6 +28,8 @@ export const CHAT_TITLE_MODELS = {
   claude: "haiku",
   codex: "gpt-5.6-luna",
   agy: "gemini-4-hydrogen",
+  // OpenCode's own choice: the model the user set up, or its free default.
+  opencode: "default",
 } as const;
 
 export type ChatTitleProvider = keyof typeof CHAT_TITLE_MODELS;
