@@ -564,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 15;
+declare const PROTOCOL_VERSION = 16;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -593,7 +593,7 @@ interface BackgroundAgentProgress {
 /** A complete, replace-in-place snapshot of one provider background agent. */
 interface BackgroundAgent {
   id: string;
-  provider: "claude" | "codex" | "agy";
+  provider: "claude" | "codex" | "agy" | "opencode";
   parentToolCallId?: string;
   description?: string;
   agentType?: string;
@@ -981,4 +981,4 @@ declare function threadTitleEvent(state: {
 }): ThreadTitleEvent;
 //#endregion
 export { ControlValues as A, QuestionItem as B, VIEW_PROMPT as C, validateViewSpec as D, parseViewBlock as E, initialControlValues as F, CHAT_TITLE_RECENT_MESSAGE_LIMIT as G, formatQuestionAnswers as H, parseControlsBlock as I, normalizeChatTitle as J, ChatTitleMessage as K, validateControls as L, ParsedControlsText as M, SelectControl as N, ColorControl as O, SliderControl as P, valuesEqual as R, VIEW_CATALOG as S, ViewSpec as T, parseQuestionBlock as U, QuestionSpec as V, CHAT_TITLE_MAX_LENGTH as W, truncateChatTitle as X, toChatTitleMessages as Y, ToolPlanItem as _, BackgroundAgentStatus as a, threadTitleEvent as b, CompactionPhase as c, McpElicitationAction as d, McpServerStatus as f, ToolCallDetail as g, ThreadTitleEvent as h, BackgroundAgentProgress as i, ControlsSpec as j, Control as k, CompactionTrigger as l, PendingMessage as m, AttachmentRef as n, ChatEventOf as o, PROTOCOL_VERSION as p, fallbackChatTitle as q, BackgroundAgent as r, ChatStreamEvent as s, AbortReason as t, McpElicitation as u, ToolTaskMetadata as v, ViewComponent as w, ParsedViewText as x, isTerminalEvent as y, ParsedQuestionText as z };
-//# sourceMappingURL=events-Bw0vEvK0.d.ts.map
+//# sourceMappingURL=events-BUvbcsov.d.ts.map

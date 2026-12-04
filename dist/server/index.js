@@ -1,4 +1,4 @@
-import { D as BLOCK_KINDS, E as parseJson, F as fallbackChatTitle, I as normalizeChatTitle, L as stripCodeFence, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, O as closingLine, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as truncateChatTitle } from "../html-Dz6rDyDJ.js";
+import { D as BLOCK_KINDS, E as parseJson, F as fallbackChatTitle, I as normalizeChatTitle, L as stripCodeFence, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, O as closingLine, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as truncateChatTitle } from "../html-CgbJw3fM.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -58,7 +58,7 @@ const key = (label, name) => [label, (input) => input[name]];
 const firstKey = (label, ...names) => [label, (input) => names.map((name) => text(input[name])).find((value) => value !== void 0)];
 const FILE_TOOL = {
 	fallback: "File",
-	fields: [key("File", "file_path")]
+	fields: [firstKey("File", "file_path", "filePath", "path")]
 };
 const SEARCH_TOOL = {
 	fallback: "Pattern",
@@ -66,7 +66,7 @@ const SEARCH_TOOL = {
 };
 const AGENT_TOOL = {
 	fallback: "Task",
-	fields: [firstKey("Task", "description", "Role"), firstKey("Agent", "subagent_type", "TypeName")]
+	fields: [firstKey("Task", "description", "Role"), firstKey("Agent", "subagent_type", "TypeName", "agent")]
 };
 /** Every tool with curated rows. Any other tool shows its summary under
 * "Details". */
@@ -418,7 +418,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 15
+			protocolVersion: 16
 		});
 	};
 	const emitTerminal = (ev) => {

@@ -251,3 +251,28 @@ describe("agy tool calls", () => {
     ]);
   });
 });
+
+// Shapes from agent-cli-runner's OpenCode tests: the runner gives OpenCode's
+// tools Claude's names but passes OpenCode's own input fields.
+describe("OpenCode tool calls", () => {
+  it("reads a file tool's filePath, or its path", () => {
+    expect(toolCallDetails({ name: "Edit", input: { filePath: "/w/a.ts", oldString: "a", newString: "b" } }))
+      .toEqual([{ label: "File", value: "/w/a.ts" }]);
+    expect(toolCallDetails({ name: "Read", input: { path: "a.txt" } })).toEqual([{ label: "File", value: "a.txt" }]);
+    expect(toolCallDetails({ name: "Write", input: { file_path: "/w/c.ts", filePath: "/w/d.ts" } }))
+      .toEqual([{ label: "File", value: "/w/c.ts" }]);
+  });
+
+  it("reads a subagent call's agent", () => {
+    expect(
+      toolCallDetails({
+        name: "Agent",
+        summary: "Read a.txt and report",
+        input: { agent: "general", description: "Read a.txt and report", prompt: "Read a.txt" },
+      }),
+    ).toEqual([
+      { label: "Task", value: "Read a.txt and report" },
+      { label: "Agent", value: "general" },
+    ]);
+  });
+});

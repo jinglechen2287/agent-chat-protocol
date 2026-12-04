@@ -44,7 +44,7 @@ import {
 type EventType = ChatStreamEvent["type"];
 type Payload = Record<string, unknown>;
 
-const isProvider = memberOf<BackgroundAgent["provider"]>({ claude: true, codex: true, agy: true });
+const isProvider = memberOf<BackgroundAgent["provider"]>({ claude: true, codex: true, agy: true, opencode: true });
 const isBackgroundAgentStatus = memberOf<BackgroundAgentStatus>({
   pending: true,
   running: true,

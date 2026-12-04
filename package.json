@@ -1,6 +1,6 @@
 {
   "name": "agent-chat-protocol",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Framework-agnostic contract for rendering an agent turn as a live, interactive chat: the streaming event grammar, SSE codec, generative-UI vocabulary, and runner-to-events bridge.",
   "type": "module",
   "main": "./dist/index.js",
@@ -41,7 +41,8 @@
     "generative-ui",
     "claude",
     "codex",
-    "agy"
+    "agy",
+    "opencode"
   ],
   "license": "MIT",
   "peerDependencies": {
@@ -54,7 +55,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#0e7d10af3046ced911f0f52fd11dfe2778fb8b6a",
+    "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#ceefbeb5a901dca9fc6f0c3de89ef778ac8fa5eb",
     "tsdown": "^0.22.9",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

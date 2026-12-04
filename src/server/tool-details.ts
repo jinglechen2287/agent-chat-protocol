@@ -88,12 +88,14 @@ interface ToolShape {
   fields: readonly Field[];
 }
 
-const FILE_TOOL: ToolShape = { fallback: "File", fields: [key("File", "file_path")] };
+// Claude names the path file_path; OpenCode names it filePath, or path.
+const FILE_TOOL: ToolShape = { fallback: "File", fields: [firstKey("File", "file_path", "filePath", "path")] };
 const SEARCH_TOOL: ToolShape = { fallback: "Pattern", fields: [key("Pattern", "pattern"), key("Path", "path")] };
-// Claude names the fields description/subagent_type; agy names them Role/TypeName.
+// Claude names the fields description/subagent_type; agy names them
+// Role/TypeName; OpenCode names them description/agent.
 const AGENT_TOOL: ToolShape = {
   fallback: "Task",
-  fields: [firstKey("Task", "description", "Role"), firstKey("Agent", "subagent_type", "TypeName")],
+  fields: [firstKey("Task", "description", "Role"), firstKey("Agent", "subagent_type", "TypeName", "agent")],
 };
 
 /** Every tool with curated rows. Any other tool shows its summary under

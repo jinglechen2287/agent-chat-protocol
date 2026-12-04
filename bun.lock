@@ -9,7 +9,7 @@
       },
       "devDependencies": {
         "@types/node": "^22.10.0",
-        "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#0e7d10af3046ced911f0f52fd11dfe2778fb8b6a",
+        "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#ceefbeb5a901dca9fc6f0c3de89ef778ac8fa5eb",
         "tsdown": "^0.22.9",
         "typescript": "^5.7.2",
         "vitest": "^2.1.8",
@@ -263,7 +263,7 @@
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 
-    "agent-cli-runner": ["agent-cli-runner@github:jinglechen2287/agent-cli-runner#0e7d10a", { "dependencies": { "@anthropic-ai/claude-agent-sdk": "0.3.323", "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "jinglechen2287-agent-cli-runner-0e7d10a"],
+    "agent-cli-runner": ["agent-cli-runner@github:jinglechen2287/agent-cli-runner#ceefbeb", { "dependencies": { "@anthropic-ai/claude-agent-sdk": "0.3.323", "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "jinglechen2287-agent-cli-runner-ceefbeb", "sha512-bG+Se1vksJKzSEyz/Ity9H/ykZGEEr4EXjhuL8xEdMGV/wdCJBPkaYUlWkKPAGy+cZX41O3bdJ54KsXVkt+dNg=="],
 
     "ajv": ["ajv@8.20.0", "", { "dependencies": { "fast-deep-equal": "^3.1.3", "fast-uri": "^3.0.1", "json-schema-traverse": "^1.0.0", "require-from-string": "^2.0.2" } }, "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA=="],
 

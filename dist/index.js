@@ -1,9 +1,10 @@
-import { A as PROTOCOL_VERSION, C as isNonEmptyString, D as BLOCK_KINDS, F as fallbackChatTitle, I as normalizeChatTitle, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, S as isIndex, T as memberOf, _ as validateQuestionList, a as VIEW_CATALOG, b as hasText, c as validateViewComponent, d as parseControlsBlock, f as validateControls, g as validateQuestionItem, h as parseQuestionBlock, i as parseProposedPlan, j as isTerminalEvent, l as validateViewSpec, m as formatQuestionAnswers, n as parseHtmlBlock, o as VIEW_PROMPT, p as valuesEqual, r as parseHtmlFrameMessage, s as parseViewBlock, t as HTML_SEND_MAX, u as initialControlValues, v as definedProps, w as isRecord, x as isFiniteNumber, y as hasOwn, z as truncateChatTitle } from "./html-Dz6rDyDJ.js";
+import { A as PROTOCOL_VERSION, C as isNonEmptyString, D as BLOCK_KINDS, F as fallbackChatTitle, I as normalizeChatTitle, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, S as isIndex, T as memberOf, _ as validateQuestionList, a as VIEW_CATALOG, b as hasText, c as validateViewComponent, d as parseControlsBlock, f as validateControls, g as validateQuestionItem, h as parseQuestionBlock, i as parseProposedPlan, j as isTerminalEvent, l as validateViewSpec, m as formatQuestionAnswers, n as parseHtmlBlock, o as VIEW_PROMPT, p as valuesEqual, r as parseHtmlFrameMessage, s as parseViewBlock, t as HTML_SEND_MAX, u as initialControlValues, v as definedProps, w as isRecord, x as isFiniteNumber, y as hasOwn, z as truncateChatTitle } from "./html-CgbJw3fM.js";
 //#region src/decode.ts
 const isProvider = memberOf({
 	claude: true,
 	codex: true,
-	agy: true
+	agy: true,
+	opencode: true
 });
 const isBackgroundAgentStatus = memberOf({
 	pending: true,

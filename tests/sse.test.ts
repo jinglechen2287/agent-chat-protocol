@@ -521,6 +521,21 @@ describe("mapSseToChatEvent", () => {
       .toEqual({ type: "background_agent_updated", agent });
   });
 
+  it("maps an OpenCode subagent snapshot", () => {
+    const agent = {
+      id: "ses_dc2268622ffeEpBcr1mhIkJv37",
+      provider: "opencode",
+      parentToolCallId: "call_sub",
+      description: "Read a.txt and report",
+      agentType: "general",
+      status: "running",
+      startedAt: 1_000,
+      updatedAt: 2_000,
+    };
+    expect(mapSseToChatEvent({ event: "background_agent_updated", data: { agent } }))
+      .toEqual({ type: "background_agent_updated", agent });
+  });
+
   it("rejects malformed background-agent lifecycle snapshots", () => {
     expect(mapSseToChatEvent({
       event: "background_agent_updated",
