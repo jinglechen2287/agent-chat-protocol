@@ -28,12 +28,8 @@
  */
 
 import { closingLine, FENCE, fenceInfo, utf8Length, type BlockKind } from "../block";
+import { planTag } from "../plan";
 import { blockTable, type BlockTable, type RegisteredBlockKind } from "./registered-blocks";
-
-/** A plan tag alone on its line, by the line rules of plan.ts's block match:
- * matched against one LF-terminated line at a time, so only an LF starts a
- * line (a lone CR or U+2028 doesn't, there either). */
-const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
 
 /** What happened to registered blocks during one push, in order. */
 export type StreamedBlockPart =
@@ -141,10 +137,9 @@ export function createTextDeltaStream(table: BlockTable = blockTable()): TextDel
 
   const readPlanTag = (text: string): void => {
     if (plan === "closed") return;
-    const tag = PLAN_TAG_LINE.exec(text);
-    if (!tag) return;
-    if (tag[1] === "") plan = "open";
-    else if (plan === "open") plan = "closed";
+    const tag = planTag(text);
+    if (tag === "open") plan = "open";
+    else if (tag === "close" && plan === "open") plan = "closed";
   };
 
   /** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and from the line that would take the body past its cap on, nothing more of it streams. The body is its lines joined by "\n", as the completed message's reader measures it. */

@@ -332,6 +332,29 @@ describe("each block's body belongs to that block", () => {
     expect(ofType(run(message), "block_end")).toEqual([{ type: "block_end", id: start!.id, as: "text" }]);
   });
 
+  it("keeps a registered fence inside a plan that never closes as text, as the stream showed it", () => {
+    const message = "Draft:\n<proposed_plan>\n# Draft\n```agent-chart\nx\n```\nmore";
+    for (const events of [run(message), complete(message)]) {
+      expect(blockEvents(events)).toEqual([]);
+      expect(ofType(events, "plan")).toEqual([]);
+      expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+    }
+  });
+
+  it("keeps a registered fence inside a plan too large for a card as text", () => {
+    const message = `<proposed_plan>\n${"p".repeat(262_200)}\n${fenced("agent-chart", "x")}\n</proposed_plan>\nAfter.`;
+    for (const events of [run(message, undefined, 4096), complete(message)]) {
+      expect(blockEvents(events)).toEqual([]);
+      expect(ofType(events, "plan")).toEqual([]);
+      expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+    }
+  });
+
+  it("collapses CRLF blank lines left where a registered block was", () => {
+    const message = "Before.\r\n\r\n```agent-chart\r\nx\r\n```\r\n\r\nAfter.";
+    expect(ofType(run(message), "assistant_text")).toEqual([{ type: "assistant_text", text: "Before.\r\n\r\nAfter." }]);
+  });
+
   it("still lifts the first block of each built-in kind once, beside registered blocks", () => {
     const question = '```agent-question\n{"question":"Q?","options":["a","b"]}\n```';
     const message = [fenced("agent-chart", "x"), question, "Between.", question, fenced("agent-html", "<p>p</p>")].join("\n");

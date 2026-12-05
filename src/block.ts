@@ -172,12 +172,16 @@ export interface ClosingLine {
   next: number;
 }
 
-/** The first line from `from` on that closes a block, read one line at a time by {@link closingLine}, so a ``` in the middle of a line (a code fence inside a JSON string, a JS template literal) never ends it early. Null when no line does. */
-export function findClosingLine(raw: string, from: number, json: boolean): ClosingLine | null {
+/** The first line from `from` on that `closes`, given each line without its "\n", reads as a block's closing line: what of the line is still body, and where in the line the block ends. Null when no line does. */
+export function findLine(
+  raw: string,
+  from: number,
+  closes: (line: string) => { bodyTail: string; end: number } | null,
+): ClosingLine | null {
   for (let lineStart = from; ; ) {
     const newline = raw.indexOf("\n", lineStart);
     const lineEnd = newline === -1 ? raw.length : newline;
-    const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
+    const close = closes(raw.slice(lineStart, lineEnd));
     if (close) {
       const next = newline === -1 ? raw.length : newline + 1;
       return { lineStart, bodyTail: close.bodyTail, end: lineStart + close.end, next };
@@ -185,6 +189,11 @@ export function findClosingLine(raw: string, from: number, json: boolean): Closi
     if (newline === -1) return null;
     lineStart = newline + 1;
   }
+}
+
+/** The first line from `from` on that closes a fenced block, read one line at a time by {@link closingLine}, so a ``` in the middle of a line (a code fence inside a JSON string, a JS template literal) never ends it early. Null when no line does. */
+export function findClosingLine(raw: string, from: number, json: boolean): ClosingLine | null {
+  return findLine(raw, from, (line) => closingLine(line.replace(/\r$/, ""), json));
 }
 
 /** The body of a block that opens at `bodyStart` and closes at `closing`: the lines before the closing one, without the line break that ends them, then whatever part of the closing line is still body. */
@@ -199,10 +208,12 @@ export function closedBody(raw: string, bodyStart: number, closing: ClosingLine)
  * to one blank line and the result is trimmed.
  */
 export function withoutBlock(raw: string, block: BlockMatch): string {
-  return withoutBlocks(raw, [block]);
+  return (raw.slice(0, block.index) + raw.slice(block.end))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
-/** `raw` with each block cut out, by {@link withoutBlock}'s rule. The blocks come in order and don't overlap. */
+/** `raw` with each block cut out, the blocks in order and not overlapping. A run of three or more line breaks, LF or CRLF, collapses to its first two, and the result is trimmed. {@link withoutBlock} keeps its LF-only rule, so the default reader's text stays as it was. */
 export function withoutBlocks(raw: string, blocks: readonly Pick<BlockMatch, "index" | "end">[]): string {
   let text = "";
   let from = 0;
@@ -210,7 +221,7 @@ export function withoutBlocks(raw: string, blocks: readonly Pick<BlockMatch, "in
     text += raw.slice(from, block.index);
     from = block.end;
   }
-  return (text + raw.slice(from)).replace(/\n{3,}/g, "\n\n").trim();
+  return (text + raw.slice(from)).replace(/(\r?\n)(\r?\n)(?:\r?\n)+/g, "$1$2").trim();
 }
 
 /** `line` read as an opening fence, as the streamer reads one: a ``` after `indent` spaces or tabs, then the info string. Undefined for any other line. */

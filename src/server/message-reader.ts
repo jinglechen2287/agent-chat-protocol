@@ -8,11 +8,12 @@ import {
   BLOCK_KINDS,
   closedBody,
   findClosingLine,
+  findLine,
   openingFence,
   utf8Length,
   withoutBlocks,
 } from "../block";
-import { isPlanOpening, parseProposedPlan, planAt, type PlanSpec } from "../plan";
+import { decodePlan, parseProposedPlan, planTag, type PlanSpec } from "../plan";
 import { parseQuestionBlock, type QuestionSpec } from "../question";
 import { parseControlsBlock, type ControlsSpec } from "../controls";
 import { parseViewBlock, type ViewSpec } from "../view";
@@ -82,7 +83,7 @@ interface Span {
 /**
  * The reader for a bridge with registered kinds. It walks the original text one line at a time, as the streamer does:
  *
- * - The first plan tag line opens the plan when it closes and holds a plan; the plan owns everything to its closing tag.
+ * - The first plan tag line opens the plan, which owns everything to its closing tag line, or to the end of the message when none comes. It becomes a plan card only when it closes and its body holds a plan; otherwise it stays in the prose with everything inside it.
  * - A registered fence opens a block that owns its lines to the next line holding only ```, or to the end of the message.
  * - A built-in fence opens a block that owns its lines to its own closing line, or to the end of the message. Only the first block of each built-in kind is parsed, as the default reader parses only the first.
  *
@@ -104,15 +105,17 @@ function readByOwner(
     if (newline === -1) break;
     const line = raw.slice(lineStart, newline);
     const bodyStart = newline + 1;
-    if (!planTagSeen && isPlanOpening(line)) {
+    if (!planTagSeen && planTag(line) === "open") {
       planTagSeen = true;
-      const found = planAt(raw, lineStart);
-      if (found) {
-        plan = found.plan;
-        cuts.push(found);
-        lineStart = Math.min(found.end + 1, raw.length);
-        continue;
-      }
+      const closing = findLine(raw, bodyStart, (each) =>
+        planTag(each) === "close" ? { bodyTail: "", end: each.length } : null,
+      );
+      if (!closing) break;
+      plan = decodePlan(closedBody(raw, bodyStart, closing));
+      // The cut runs from the line break before the opening tag, as the default reader's plan match does.
+      if (plan) cuts.push({ index: Math.max(lineStart - 1, 0), end: closing.end });
+      lineStart = closing.next;
+      continue;
     }
     const fence = openingFence(line);
     const registered = fence && table.registered.get(fence.info);

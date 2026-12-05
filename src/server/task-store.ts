@@ -9,7 +9,7 @@
  * finishes still finds the buffered terminal event.
  */
 
-import type { ChatEventOf, ChatStreamEvent } from "../events";
+import { isTerminalEvent, type ChatEventOf, type ChatStreamEvent } from "../events";
 
 export interface TurnTask {
   readonly id: string;
@@ -37,7 +37,7 @@ export interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments, and `block`, `block_error` and `block_end`, which arrive when their message completes, also drop their block's. */
+  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments. `block`, `block_error` and `block_end` arrive when their message completes, so each drops that message's fragments and its own block's. The turn's terminal event drops every fragment still held. */
   push(task: TurnTask, ev: ChatStreamEvent): void;
   /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, and one `block_delta` per open block holding its body so far, in the order the blocks started. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
   replay(task: TurnTask): ChatStreamEvent[];
@@ -87,9 +87,6 @@ const COMPLETES_MESSAGE: ReadonlySet<ChatStreamEvent["type"]> = new Set([
   "plan",
   "view",
   "html",
-  "block",
-  "block_error",
-  "block_end",
 ]);
 
 /** Iterates a snapshot so a subscriber unsubscribing mid-notification doesn't
@@ -137,11 +134,17 @@ function keep(entry: Entry, ev: ChatStreamEvent): void {
       break;
     case "block":
     case "block_error":
-    case "block_end":
+    case "block_end": {
+      // Each arrives when its message completes, so that message's fragments go with the block's own.
+      const block = entry.blocks.get(ev.id);
+      if (block) entry.scratch.delete(block.index);
       entry.blocks.delete(ev.id);
       break;
+    }
   }
-  if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
+  // A completed message's content is the transcript's now. After the turn's terminal event nothing is in flight, so no fragment follows it in replay.
+  if (COMPLETES_MESSAGE.has(ev.type) || isTerminalEvent(ev)) entry.scratch.clear();
+  if (isTerminalEvent(ev)) entry.blocks.clear();
   entry.task.events.push(ev);
 }
 

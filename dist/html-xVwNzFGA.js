@@ -240,12 +240,12 @@ function fencedBlockFinder(kind) {
 		};
 	};
 }
-/** The first line from `from` on that closes a block, read one line at a time by {@link closingLine}, so a ``` in the middle of a line (a code fence inside a JSON string, a JS template literal) never ends it early. Null when no line does. */
-function findClosingLine(raw, from, json) {
+/** The first line from `from` on that `closes`, given each line without its "\n", reads as a block's closing line: what of the line is still body, and where in the line the block ends. Null when no line does. */
+function findLine(raw, from, closes) {
 	for (let lineStart = from;;) {
 		const newline = raw.indexOf("\n", lineStart);
 		const lineEnd = newline === -1 ? raw.length : newline;
-		const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
+		const close = closes(raw.slice(lineStart, lineEnd));
 		if (close) {
 			const next = newline === -1 ? raw.length : newline + 1;
 			return {
@@ -259,6 +259,10 @@ function findClosingLine(raw, from, json) {
 		lineStart = newline + 1;
 	}
 }
+/** The first line from `from` on that closes a fenced block, read one line at a time by {@link closingLine}, so a ``` in the middle of a line (a code fence inside a JSON string, a JS template literal) never ends it early. Null when no line does. */
+function findClosingLine(raw, from, json) {
+	return findLine(raw, from, (line) => closingLine(line.replace(/\r$/, ""), json));
+}
 /** The body of a block that opens at `bodyStart` and closes at `closing`: the lines before the closing one, without the line break that ends them, then whatever part of the closing line is still body. */
 function closedBody(raw, bodyStart, closing) {
 	const lines = raw.slice(bodyStart, closing.lineStart);
@@ -270,9 +274,9 @@ function closedBody(raw, bodyStart, closing) {
 * to one blank line and the result is trimmed.
 */
 function withoutBlock(raw, block) {
-	return withoutBlocks(raw, [block]);
+	return (raw.slice(0, block.index) + raw.slice(block.end)).replace(/\n{3,}/g, "\n\n").trim();
 }
-/** `raw` with each block cut out, by {@link withoutBlock}'s rule. The blocks come in order and don't overlap. */
+/** `raw` with each block cut out, the blocks in order and not overlapping. A run of three or more line breaks, LF or CRLF, collapses to its first two, and the result is trimmed. {@link withoutBlock} keeps its LF-only rule, so the default reader's text stays as it was. */
 function withoutBlocks(raw, blocks) {
 	let text = "";
 	let from = 0;
@@ -280,7 +284,7 @@ function withoutBlocks(raw, blocks) {
 		text += raw.slice(from, block.index);
 		from = block.end;
 	}
-	return (text + raw.slice(from)).replace(/\n{3,}/g, "\n\n").trim();
+	return (text + raw.slice(from)).replace(/(\r?\n)(\r?\n)(?:\r?\n)+/g, "$1$2").trim();
 }
 /** `line` read as an opening fence, as the streamer reads one: a ``` after `indent` spaces or tabs, then the info string. Undefined for any other line. */
 function openingFence(line) {
@@ -1156,23 +1160,15 @@ function parseProposedPlan(raw) {
 		plan: value
 	};
 }
-/** A line, without its "\n", that opens a plan block. */
-const OPENING_LINE = /^[^\S\r\n]*<proposed_plan>[^\S\r\n]*\r?$/;
-/** Whether `line`, without its "\n", is a plan block's opening tag. Its "\n" must follow for the block to open. */
-function isPlanOpening(line) {
-	return OPENING_LINE.test(line);
-}
-/** The plan whose opening tag is the line at `lineStart`, with the span {@link parseProposedPlan} cuts for it: from the line break before the tag to the end of the closing tag. Null when the block doesn't close or doesn't hold a plan. */
-function planAt(raw, lineStart) {
-	const block = findBlock$1(raw.slice(lineStart));
-	if (!block || block.index !== 0) return null;
-	const plan = decodePlan(block.body);
-	if (!plan) return null;
-	return {
-		index: lineStart > 0 ? lineStart - 1 : 0,
-		end: lineStart + block.end,
-		plan
-	};
+/** A line, without its "\n", that holds a plan tag alone, by the line rules of the block match above: surrounding spaces and tabs allowed. */
+const TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
+/**
+* The plan tag `line` holds alone, given without its "\n": `open`, `close`, or undefined for any other line. The streamer and the completed-message reader both find a plan's boundaries with it, one LF-terminated line at a time, so only an LF starts a line (a lone CR or U+2028 doesn't, as in the block match).
+*/
+function planTag(line) {
+	const tag = TAG_LINE.exec(line);
+	if (!tag) return void 0;
+	return tag[1] === "" ? "open" : "close";
 }
 //#endregion
 //#region src/html.ts
@@ -1243,6 +1239,6 @@ function parseHtmlBlock(raw) {
 	};
 }
 //#endregion
-export { closedBody as A, CHAT_TITLE_MAX_LENGTH as B, isFiniteNumber as C, memberOf as D, isRecord as E, utf8Length as F, toChatTitleMessages as G, fallbackChatTitle as H, withoutBlocks as I, truncateChatTitle as K, PROTOCOL_VERSION as L, fenceInfo as M, findClosingLine as N, parseJson as O, openingFence as P, isTerminalEvent as R, hasText as S, isNonEmptyString as T, normalizeChatTitle as U, CHAT_TITLE_RECENT_MESSAGE_LIMIT as V, stripCodeFence as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, isPlanOpening as i, closingLine as j, BLOCK_KINDS as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planAt as o, parseControlsBlock as p, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, threadTitleEvent as z };
+export { closedBody as A, threadTitleEvent as B, isFiniteNumber as C, memberOf as D, isRecord as E, openingFence as F, stripCodeFence as G, CHAT_TITLE_RECENT_MESSAGE_LIMIT as H, utf8Length as I, toChatTitleMessages as K, withoutBlocks as L, fenceInfo as M, findClosingLine as N, parseJson as O, findLine as P, PROTOCOL_VERSION as R, hasText as S, isNonEmptyString as T, fallbackChatTitle as U, CHAT_TITLE_MAX_LENGTH as V, normalizeChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closingLine as j, BLOCK_KINDS as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, truncateChatTitle as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, isTerminalEvent as z };
 
-//# sourceMappingURL=html-1WdCxQJu.js.map
+//# sourceMappingURL=html-xVwNzFGA.js.map

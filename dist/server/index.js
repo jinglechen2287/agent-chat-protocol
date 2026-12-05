@@ -1,4 +1,4 @@
-import { A as closedBody, B as CHAT_TITLE_MAX_LENGTH, E as isRecord, F as utf8Length, G as toChatTitleMessages, H as fallbackChatTitle, I as withoutBlocks, K as truncateChatTitle, M as fenceInfo, N as findClosingLine, O as parseJson, P as openingFence, U as normalizeChatTitle, V as CHAT_TITLE_RECENT_MESSAGE_LIMIT, W as stripCodeFence, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as isPlanOpening, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planAt, p as parseControlsBlock, u as validateViewComponent, x as hasOwn, z as threadTitleEvent } from "../html-1WdCxQJu.js";
+import { A as closedBody, B as threadTitleEvent, E as isRecord, F as openingFence, G as stripCodeFence, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, I as utf8Length, K as toChatTitleMessages, L as withoutBlocks, M as fenceInfo, N as findClosingLine, O as parseJson, P as findLine, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as truncateChatTitle, u as validateViewComponent, x as hasOwn, z as isTerminalEvent } from "../html-xVwNzFGA.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -262,10 +262,6 @@ function blockTable(blocks = [], builtinHtml = true) {
 * The streamer reads one line at a time and keeps only the unfinished line,
 * so each push costs its own length, not the length of the message so far.
 */
-/** A plan tag alone on its line, by the line rules of plan.ts's block match:
-* matched against one LF-terminated line at a time, so only an LF starts a
-* line (a lone CR or U+2028 doesn't, there either). */
-const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
 /** `table` says which fences open blocks; by default the built-in kinds alone. */
 function createTextDeltaStream(table = blockTable()) {
 	/** What the stream is reading: prose, the lines of a view, html or registered block, or nothing more (a question or controls block, or a view or html block that has closed: the rest of the message is suppressed). */
@@ -324,10 +320,9 @@ function createTextDeltaStream(table = blockTable()) {
 	};
 	const readPlanTag = (text) => {
 		if (plan === "closed") return;
-		const tag = PLAN_TAG_LINE.exec(text);
-		if (!tag) return;
-		if (tag[1] === "") plan = "open";
-		else if (plan === "open") plan = "closed";
+		const tag = planTag(text);
+		if (tag === "open") plan = "open";
+		else if (tag === "close" && plan === "open") plan = "closed";
 	};
 	/** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and from the line that would take the body past its cap on, nothing more of it streams. The body is its lines joined by "\n", as the completed message's reader measures it. */
 	const readBlockLine = (block, content, out) => {
@@ -471,7 +466,7 @@ function readInOrder(raw, table, controlsValidator) {
 /**
 * The reader for a bridge with registered kinds. It walks the original text one line at a time, as the streamer does:
 *
-* - The first plan tag line opens the plan when it closes and holds a plan; the plan owns everything to its closing tag.
+* - The first plan tag line opens the plan, which owns everything to its closing tag line, or to the end of the message when none comes. It becomes a plan card only when it closes and its body holds a plan; otherwise it stays in the prose with everything inside it.
 * - A registered fence opens a block that owns its lines to the next line holding only ```, or to the end of the message.
 * - A built-in fence opens a block that owns its lines to its own closing line, or to the end of the message. Only the first block of each built-in kind is parsed, as the default reader parses only the first.
 *
@@ -488,15 +483,20 @@ function readByOwner(raw, table, controlsValidator) {
 		if (newline === -1) break;
 		const line = raw.slice(lineStart, newline);
 		const bodyStart = newline + 1;
-		if (!planTagSeen && isPlanOpening(line)) {
+		if (!planTagSeen && planTag(line) === "open") {
 			planTagSeen = true;
-			const found = planAt(raw, lineStart);
-			if (found) {
-				plan = found.plan;
-				cuts.push(found);
-				lineStart = Math.min(found.end + 1, raw.length);
-				continue;
-			}
+			const closing = findLine(raw, bodyStart, (each) => planTag(each) === "close" ? {
+				bodyTail: "",
+				end: each.length
+			} : null);
+			if (!closing) break;
+			plan = decodePlan(closedBody(raw, bodyStart, closing));
+			if (plan) cuts.push({
+				index: Math.max(lineStart - 1, 0),
+				end: closing.end
+			});
+			lineStart = closing.next;
+			continue;
 		}
 		const fence = openingFence(line);
 		const registered = fence && table.registered.get(fence.info);
@@ -838,6 +838,16 @@ function createChatEventBridge(emit, options = {}) {
 }
 //#endregion
 //#region src/server/task-store.ts
+/**
+* In-memory registry of in-flight turns, keyed by client-supplied turn id.
+* Survives client disconnects so a refresh (or a phone waking up) can
+* reattach to the same run instead of killing it: write `replay(task)`, then
+* `subscribe` for live events. Push is synchronous, so done in one tick there
+* is no gap between replay and subscription.
+*
+* Completed tasks linger for a TTL so a reattach shortly after the turn
+* finishes still finds the buffered terminal event.
+*/
 const DEFAULT_COMPLETE_TTL_MS = 5 * 6e4;
 /** The events an in-flight assistant message resolves into. Once one is buffered, every message fragment held so far describes content the transcript now owns. */
 const COMPLETES_MESSAGE = /* @__PURE__ */ new Set([
@@ -846,10 +856,7 @@ const COMPLETES_MESSAGE = /* @__PURE__ */ new Set([
 	"controls",
 	"plan",
 	"view",
-	"html",
-	"block",
-	"block_error",
-	"block_end"
+	"html"
 ]);
 /** Iterates a snapshot so a subscriber unsubscribing mid-notification doesn't
 * cause its peers to be skipped, and a broken one can't block the rest. */
@@ -896,11 +903,15 @@ function keep(entry, ev) {
 			break;
 		case "block":
 		case "block_error":
-		case "block_end":
+		case "block_end": {
+			const block = entry.blocks.get(ev.id);
+			if (block) entry.scratch.delete(block.index);
 			entry.blocks.delete(ev.id);
 			break;
+		}
 	}
-	if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
+	if (COMPLETES_MESSAGE.has(ev.type) || isTerminalEvent(ev)) entry.scratch.clear();
+	if (isTerminalEvent(ev)) entry.blocks.clear();
 	entry.task.events.push(ev);
 }
 /** One message's scratch as the events that rebuild it. */

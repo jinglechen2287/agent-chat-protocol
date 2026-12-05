@@ -292,6 +292,27 @@ describe("createTaskStore", () => {
       expect(store.replay(task)).toEqual([start("block-1"), block]);
     });
 
+    it("clears only the fragments of the message that owns an ending block", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, start("block-1", 0));
+      store.push(task, delta("block-1", "a\n"));
+      store.push(task, deltaEvent(1, "next"));
+      const ending: ChatStreamEvent = { type: "block_end", id: "block-1", as: "text" };
+      store.push(task, ending);
+      expect(store.replay(task)).toEqual([start("block-1", 0), ending, deltaEvent(1, "next")]);
+    });
+
+    it("replays nothing after the turn's terminal event, before complete runs", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, deltaEvent(0, "half"));
+      store.push(task, start("block-1"));
+      store.push(task, delta("block-1", "a\n"));
+      store.push(task, { type: "done", exitCode: 0 });
+      expect(store.replay(task)).toEqual([start("block-1"), { type: "done", exitCode: 0 }]);
+    });
+
     it("keeps no deltas for a block it never saw start", () => {
       const store = createTaskStore();
       const task = store.create("t1");
