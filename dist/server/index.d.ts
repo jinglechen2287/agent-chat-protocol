@@ -1,4 +1,4 @@
-import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-Yy0OIobx.js";
+import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-vydbvSRd.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/registered-blocks.d.ts
 /** One block kind a host registers. */
@@ -73,7 +73,7 @@ interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments; `block`, `block_error` and `block_end` drop their block's. */
+  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments, and `block`, `block_error` and `block_end`, which arrive when their message completes, also drop their block's. */
   push(task: TurnTask, ev: ChatStreamEvent): void;
   /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, and one `block_delta` per open block holding its body so far, in the order the blocks started. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
   replay(task: TurnTask): ChatStreamEvent[];

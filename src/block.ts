@@ -157,23 +157,40 @@ export function fencedBlockFinder(kind: BlockKind): BlockFinder {
     const opening = open.exec(raw);
     if (!opening) return null;
     const bodyStart = opening.index + opening[0].length;
-    for (let lineStart = bodyStart; ; ) {
-      const newline = raw.indexOf("\n", lineStart);
-      const lineEnd = newline === -1 ? raw.length : newline;
-      const line = raw.slice(lineStart, lineEnd).replace(/\r$/, "");
-      const close = closingLine(line, kind.json);
-      if (close) {
-        // The lines before the closing one, without the line break that ends
-        // them, then whatever part of the closing line is still body.
-        const lines = raw.slice(bodyStart, lineStart);
-        const body = close.bodyTail === "" ? lines.replace(/\r?\n$/, "") : lines + close.bodyTail;
-        const index = opening.index + opening[1]!.length + opening[2]!.length;
-        return { index, end: lineStart + close.end, body };
-      }
-      if (newline === -1) return null;
-      lineStart = newline + 1;
-    }
+    const closing = findClosingLine(raw, bodyStart, kind.json);
+    if (!closing) return null;
+    const index = opening.index + opening[1]!.length + opening[2]!.length;
+    return { index, end: closing.end, body: closedBody(raw, bodyStart, closing) };
   };
+}
+
+/** Where a block's closing line is: the line starts at `lineStart`, `bodyTail` is the part of it that is still body, the block ends at `end`, and the next line starts at `next`. */
+export interface ClosingLine {
+  lineStart: number;
+  bodyTail: string;
+  end: number;
+  next: number;
+}
+
+/** The first line from `from` on that closes a block, read one line at a time by {@link closingLine}, so a ``` in the middle of a line (a code fence inside a JSON string, a JS template literal) never ends it early. Null when no line does. */
+export function findClosingLine(raw: string, from: number, json: boolean): ClosingLine | null {
+  for (let lineStart = from; ; ) {
+    const newline = raw.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? raw.length : newline;
+    const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
+    if (close) {
+      const next = newline === -1 ? raw.length : newline + 1;
+      return { lineStart, bodyTail: close.bodyTail, end: lineStart + close.end, next };
+    }
+    if (newline === -1) return null;
+    lineStart = newline + 1;
+  }
+}
+
+/** The body of a block that opens at `bodyStart` and closes at `closing`: the lines before the closing one, without the line break that ends them, then whatever part of the closing line is still body. */
+export function closedBody(raw: string, bodyStart: number, closing: ClosingLine): string {
+  const lines = raw.slice(bodyStart, closing.lineStart);
+  return closing.bodyTail === "" ? lines.replace(/\r?\n$/, "") : lines + closing.bodyTail;
 }
 
 /**

@@ -86,11 +86,31 @@ function planTitle(planMarkdown: string): string | null {
   return null;
 }
 
+/** A plan block's body as the plan it holds, or null when it is blank or over the ceiling. */
+function decodePlan(body: string): PlanSpec | null {
+  const planMarkdown = body.replace(/\r\n/g, "\n").trim();
+  if (!planMarkdown || utf8Length(planMarkdown) > MAX_PLAN_BYTES) return null;
+  return { planMarkdown, title: planTitle(planMarkdown) };
+}
+
 export function parseProposedPlan(raw: string): ParsedPlanText {
-  const { text, value } = extractBlock(raw, findBlock, (body): PlanSpec | null => {
-    const planMarkdown = body.replace(/\r\n/g, "\n").trim();
-    if (!planMarkdown || utf8Length(planMarkdown) > MAX_PLAN_BYTES) return null;
-    return { planMarkdown, title: planTitle(planMarkdown) };
-  });
+  const { text, value } = extractBlock(raw, findBlock, decodePlan);
   return { text, plan: value };
+}
+
+/** A line, without its "\n", that opens a plan block. */
+const OPENING_LINE = /^[^\S\r\n]*<proposed_plan>[^\S\r\n]*\r?$/;
+
+/** Whether `line`, without its "\n", is a plan block's opening tag. Its "\n" must follow for the block to open. */
+export function isPlanOpening(line: string): boolean {
+  return OPENING_LINE.test(line);
+}
+
+/** The plan whose opening tag is the line at `lineStart`, with the span {@link parseProposedPlan} cuts for it: from the line break before the tag to the end of the closing tag. Null when the block doesn't close or doesn't hold a plan. */
+export function planAt(raw: string, lineStart: number): { index: number; end: number; plan: PlanSpec } | null {
+  const block = findBlock(raw.slice(lineStart));
+  if (!block || block.index !== 0) return null;
+  const plan = decodePlan(block.body);
+  if (!plan) return null;
+  return { index: lineStart > 0 ? lineStart - 1 : 0, end: lineStart + block.end, plan };
 }

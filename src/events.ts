@@ -259,23 +259,23 @@ export type ChatStreamEvent =
    */
   | { type: "html_delta"; index: number; delta: string }
   /**
-   * A block of a kind the host registered opened in the assistant message still being written. `id` names this one occurrence, unique within the turn, so two blocks of one kind in a message stay apart; `index` counts assistant messages within the turn, matching `assistant_text_delta`. Every occurrence starts with this event and ends with exactly one `block`, `block_error` or `block_end` under the same id, unless the turn's terminal event comes first, which ends every block still open. Clients MAY show a live preview keyed by `id`. Replayable, and not transcript content by itself.
+   * A block of a kind the host registered opened in the assistant message still being written. `id` names this one occurrence, unique within the turn, so two blocks of one kind in a message stay apart; `index` counts assistant messages within the turn, matching `assistant_text_delta`. Every occurrence starts with this event and ends with exactly one `block`, `block_error` or `block_end` under the same id when its message completes, unless the turn's terminal event comes first, which ends every block still open. Clients MAY show a live preview keyed by `id`. Replayable, and not transcript content by itself.
    */
   | { type: "block_start"; id: string; name: string; index: number }
   /**
-   * A newline-terminated run of completed lines from the open block `id`, verbatim: indentation and blank lines are content. Clients MAY append deltas to that block's preview, and MUST discard the preview when the block ends. Like text fragments they are best-effort scratch state, never persisted, and a block may end with no deltas before it.
+   * A newline-terminated run of completed lines from the open block `id`, verbatim: indentation and blank lines are content. Deltas stop once the body passes its kind's byte cap. Clients MAY append deltas to that block's preview, and MUST discard the preview when the block ends. Like text fragments they are best-effort scratch state, never persisted, and a block may end with no deltas before it.
    */
   | { type: "block_delta"; id: string; delta: string }
   /**
-   * A completed block of a registered kind: `content` is the block body. A transcript message alongside `assistant_text`, which keeps the surrounding prose; the app that registered `name` decides how to render it. It replaces the preview of the same `id`.
+   * A completed block of a registered kind: `content` is the block body. A transcript message alongside `assistant_text`, which keeps the surrounding prose; the app that registered `name` decides how to render it. It replaces the preview of the same `id`. Like `block_error` and `block_end`, it arrives when its message completes, so clients MUST discard that message's fragments as they do on `assistant_text`.
    */
   | { type: "block"; id: string; name: string; content: string }
   /**
-   * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so it was cut off, and neither the stream nor the message text carries the rest of it. Clients MUST discard the preview, and MAY show the failure where the block would have been.
+   * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so its deltas stopped there, and the message text doesn't carry it. It arrives when its message completes, so clients MUST discard the preview and that message's fragments, and MAY show the failure where the block would have been.
    */
   | { type: "block_error"; id: string; reason: BlockErrorReason }
   /**
-   * The block `id` completed as something other than a block. `text`: it was still open when its message ended, or its body was blank, so its raw text stays in the message's prose. Clients MUST discard the preview.
+   * The block `id` completed as something other than a block. `text`: it was still open when its message ended, or its body was blank, so its raw text stays in the message's prose. It arrives when its message completes, so clients MUST discard the preview and that message's fragments.
    */
   | { type: "block_end"; id: string; as: "text" }
   /**

@@ -267,7 +267,8 @@ describe("createTaskStore", () => {
       { type: "block_error", id: "block-1", reason: "too_large" },
       { type: "block_end", id: "block-1", as: "text" },
     ] as const) {
-      it(`drops only that block's scratch on ${ending.type}`, () => {
+      // Like block, it arrives when its message completes, so the message's prose fragments go too; another block of the message keeps its body until its own ending arrives.
+      it(`drops that block's scratch and its message's fragments on ${ending.type}`, () => {
         const store = createTaskStore();
         const task = store.create("t1");
         store.push(task, deltaEvent(0, "Intro"));
@@ -276,13 +277,7 @@ describe("createTaskStore", () => {
         store.push(task, start("block-2"));
         store.push(task, delta("block-2", "x\n"));
         store.push(task, ending);
-        expect(store.replay(task)).toEqual([
-          start("block-1"),
-          start("block-2"),
-          ending,
-          deltaEvent(0, "Intro"),
-          delta("block-2", "x\n"),
-        ]);
+        expect(store.replay(task)).toEqual([start("block-1"), start("block-2"), ending, delta("block-2", "x\n")]);
       });
     }
 
@@ -317,6 +312,19 @@ describe("createTaskStore", () => {
     });
   });
 
+  it("leaves no prose to replay after a message of only an over-cap block", () => {
+    const store = createTaskStore();
+    const task = store.create("t1");
+    const bridge = createChatEventBridge((ev) => store.push(task, ev), {
+      blocks: [{ name: "agent-chart", maxBytes: 8 }],
+    });
+    const message = `\n\n\`\`\`agent-chart\n${"x".repeat(20)}\n\`\`\`\n\n`;
+    for (let at = 0; at < message.length; at += 4) bridge.callbacks.onAssistantTextDelta(message.slice(at, at + 4));
+    expect(store.replay(task).some((ev) => ev.type === "assistant_text_delta")).toBe(true);
+    bridge.callbacks.onAssistantText(message);
+    expect(store.replay(task).map((ev) => ev.type)).toEqual(["block_start", "block_error"]);
+  });
+
   describe("a reattaching client rebuilds what a connected one has", () => {
     /** What a client holds after applying `events`: the transcript so far, each message's prose and page scratch, and each open block. */
     function clientState(events: readonly ChatStreamEvent[]) {
@@ -343,11 +351,12 @@ describe("createTaskStore", () => {
             break;
           }
           case "block_error":
-            open.delete(ev.id);
-            transcript.push({ error: ev.reason, name: names.get(ev.id) });
-            break;
           case "block_end":
+            // Both arrive when their message completes, as block does.
+            text.clear();
+            html.clear();
             open.delete(ev.id);
+            if (ev.type === "block_error") transcript.push({ error: ev.reason, name: names.get(ev.id) });
             break;
           default:
             // The turn is over: every fragment and open block goes.

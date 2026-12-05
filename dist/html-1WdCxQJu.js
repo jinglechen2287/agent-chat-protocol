@@ -231,23 +231,38 @@ function fencedBlockFinder(kind) {
 		const opening = open.exec(raw);
 		if (!opening) return null;
 		const bodyStart = opening.index + opening[0].length;
-		for (let lineStart = bodyStart;;) {
-			const newline = raw.indexOf("\n", lineStart);
-			const lineEnd = newline === -1 ? raw.length : newline;
-			const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), kind.json);
-			if (close) {
-				const lines = raw.slice(bodyStart, lineStart);
-				const body = close.bodyTail === "" ? lines.replace(/\r?\n$/, "") : lines + close.bodyTail;
-				return {
-					index: opening.index + opening[1].length + opening[2].length,
-					end: lineStart + close.end,
-					body
-				};
-			}
-			if (newline === -1) return null;
-			lineStart = newline + 1;
-		}
+		const closing = findClosingLine(raw, bodyStart, kind.json);
+		if (!closing) return null;
+		return {
+			index: opening.index + opening[1].length + opening[2].length,
+			end: closing.end,
+			body: closedBody(raw, bodyStart, closing)
+		};
 	};
+}
+/** The first line from `from` on that closes a block, read one line at a time by {@link closingLine}, so a ``` in the middle of a line (a code fence inside a JSON string, a JS template literal) never ends it early. Null when no line does. */
+function findClosingLine(raw, from, json) {
+	for (let lineStart = from;;) {
+		const newline = raw.indexOf("\n", lineStart);
+		const lineEnd = newline === -1 ? raw.length : newline;
+		const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
+		if (close) {
+			const next = newline === -1 ? raw.length : newline + 1;
+			return {
+				lineStart,
+				bodyTail: close.bodyTail,
+				end: lineStart + close.end,
+				next
+			};
+		}
+		if (newline === -1) return null;
+		lineStart = newline + 1;
+	}
+}
+/** The body of a block that opens at `bodyStart` and closes at `closing`: the lines before the closing one, without the line break that ends them, then whatever part of the closing line is still body. */
+function closedBody(raw, bodyStart, closing) {
+	const lines = raw.slice(bodyStart, closing.lineStart);
+	return closing.bodyTail === "" ? lines.replace(/\r?\n$/, "") : lines + closing.bodyTail;
 }
 /**
 * `raw` with the block cut out. Removing a block from the middle of a message
@@ -1125,18 +1140,38 @@ function planTitle(planMarkdown) {
 	}
 	return null;
 }
+/** A plan block's body as the plan it holds, or null when it is blank or over the ceiling. */
+function decodePlan(body) {
+	const planMarkdown = body.replace(/\r\n/g, "\n").trim();
+	if (!planMarkdown || utf8Length(planMarkdown) > MAX_PLAN_BYTES) return null;
+	return {
+		planMarkdown,
+		title: planTitle(planMarkdown)
+	};
+}
 function parseProposedPlan(raw) {
-	const { text, value } = extractBlock(raw, findBlock$1, (body) => {
-		const planMarkdown = body.replace(/\r\n/g, "\n").trim();
-		if (!planMarkdown || utf8Length(planMarkdown) > MAX_PLAN_BYTES) return null;
-		return {
-			planMarkdown,
-			title: planTitle(planMarkdown)
-		};
-	});
+	const { text, value } = extractBlock(raw, findBlock$1, decodePlan);
 	return {
 		text,
 		plan: value
+	};
+}
+/** A line, without its "\n", that opens a plan block. */
+const OPENING_LINE = /^[^\S\r\n]*<proposed_plan>[^\S\r\n]*\r?$/;
+/** Whether `line`, without its "\n", is a plan block's opening tag. Its "\n" must follow for the block to open. */
+function isPlanOpening(line) {
+	return OPENING_LINE.test(line);
+}
+/** The plan whose opening tag is the line at `lineStart`, with the span {@link parseProposedPlan} cuts for it: from the line break before the tag to the end of the closing tag. Null when the block doesn't close or doesn't hold a plan. */
+function planAt(raw, lineStart) {
+	const block = findBlock$1(raw.slice(lineStart));
+	if (!block || block.index !== 0) return null;
+	const plan = decodePlan(block.body);
+	if (!plan) return null;
+	return {
+		index: lineStart > 0 ? lineStart - 1 : 0,
+		end: lineStart + block.end,
+		plan
 	};
 }
 //#endregion
@@ -1208,6 +1243,6 @@ function parseHtmlBlock(raw) {
 	};
 }
 //#endregion
-export { openingFence as A, stripCodeFence as B, isNonEmptyString as C, BLOCK_KINDS as D, parseJson as E, threadTitleEvent as F, truncateChatTitle as H, CHAT_TITLE_MAX_LENGTH as I, CHAT_TITLE_RECENT_MESSAGE_LIMIT as L, withoutBlocks as M, PROTOCOL_VERSION as N, closingLine as O, isTerminalEvent as P, fallbackChatTitle as R, isIndex as S, memberOf as T, toChatTitleMessages as V, validateQuestionList as _, VIEW_CATALOG as a, hasText as b, validateViewComponent as c, parseControlsBlock as d, validateControls as f, validateQuestionItem as g, parseQuestionBlock as h, parseProposedPlan as i, utf8Length as j, fenceInfo as k, validateViewSpec as l, formatQuestionAnswers as m, parseHtmlBlock as n, VIEW_PROMPT as o, valuesEqual as p, parseHtmlFrameMessage as r, parseViewBlock as s, HTML_SEND_MAX as t, initialControlValues as u, definedProps as v, isRecord as w, isFiniteNumber as x, hasOwn as y, normalizeChatTitle as z };
+export { closedBody as A, CHAT_TITLE_MAX_LENGTH as B, isFiniteNumber as C, memberOf as D, isRecord as E, utf8Length as F, toChatTitleMessages as G, fallbackChatTitle as H, withoutBlocks as I, truncateChatTitle as K, PROTOCOL_VERSION as L, fenceInfo as M, findClosingLine as N, parseJson as O, openingFence as P, isTerminalEvent as R, hasText as S, isNonEmptyString as T, normalizeChatTitle as U, CHAT_TITLE_RECENT_MESSAGE_LIMIT as V, stripCodeFence as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, isPlanOpening as i, closingLine as j, BLOCK_KINDS as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planAt as o, parseControlsBlock as p, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, threadTitleEvent as z };
 
-//# sourceMappingURL=html-BDQrh1GO.js.map
+//# sourceMappingURL=html-1WdCxQJu.js.map

@@ -194,20 +194,20 @@ describe("the byte cap", () => {
     }
   });
 
-  it("cuts a block off once it passes the cap, while it streams", () => {
+  it("stops streaming a block's lines once they pass the cap, and ends it when its message completes", () => {
     const events: ChatStreamEvent[] = [];
     const bridge = createChatEventBridge((ev) => events.push(ev), { blocks: [CHART] });
     bridge.callbacks.onAssistantTextDelta(`Intro\n\`\`\`agent-chart\n${"a".repeat(40)}\n`);
-    expect(ofType(events, "block_error")).toEqual([]);
-    bridge.callbacks.onAssistantTextDelta(`${"b".repeat(40)}\n`);
     const [start] = ofType(events, "block_start");
-    expect(ofType(events, "block_error")).toEqual([{ type: "block_error", id: start!.id, reason: "too_large" }]);
-    const streamed = deltasOf(events, start!.id).length;
-    bridge.callbacks.onAssistantTextDelta(`${"c".repeat(40)}\n\`\`\`\nAfter.`);
+    const streamed = deltasOf(events, start!.id);
+    expect(streamed).toBe(`${"a".repeat(40)}\n`);
+    bridge.callbacks.onAssistantTextDelta(`${"b".repeat(40)}\n${"c".repeat(40)}\n\`\`\`\nAfter.`);
     // Nothing more of it streams, and the prose after it does.
-    expect(deltasOf(events, start!.id).length).toBe(streamed);
-    expect(streamed).toBeLessThanOrEqual(CHART.maxBytes + 1);
+    expect(deltasOf(events, start!.id)).toBe(streamed);
     expect(prose(events)).toBe("Intro\nAfter.");
+    expect(ofType(events, "block_error")).toEqual([]);
+    bridge.callbacks.onAssistantText(`Intro\n\`\`\`agent-chart\n${"a".repeat(40)}\n${"b".repeat(40)}\n${"c".repeat(40)}\n\`\`\`\nAfter.`);
+    expect(ofType(events, "block_error")).toEqual([{ type: "block_error", id: start!.id, reason: "too_large" }]);
   });
 
   it("completes a block over the cap as one block_error, and drops it from the text", () => {
@@ -282,14 +282,64 @@ describe("a completed message that differs from what streamed", () => {
     expect(lifecycles(events).get(note!.id)).toEqual(["block_start", "block"]);
   });
 
-  it("gives a block that fits an id of its own when the stream cut that occurrence off", () => {
+  it("completes a block the stream cut off as a block when the completed message's body fits", () => {
     const events: ChatStreamEvent[] = [];
     const bridge = createChatEventBridge((ev) => events.push(ev), { blocks: [CHART] });
     bridge.callbacks.onAssistantTextDelta(`\`\`\`agent-chart\n${"x".repeat(100)}\n`);
     bridge.callbacks.onAssistantText(fenced("agent-chart", "small"));
-    const [cut, kept] = ofType(events, "block_start");
-    expect(lifecycles(events).get(cut!.id)).toEqual(["block_start", "block_error"]);
-    expect(lifecycles(events).get(kept!.id)).toEqual(["block_start", "block"]);
+    const [start] = ofType(events, "block_start");
+    expect(lifecycles(events)).toEqual(new Map([[start!.id, ["block_start", "block"]]]));
+  });
+});
+
+describe("each block's body belongs to that block", () => {
+  const TINY = { name: "agent-tiny", maxBytes: 4 };
+
+  it("measures a body after a plan as it was written, blank lines included", () => {
+    // "a\n\n\nb" is 5 bytes; a reader that collapsed its blank lines would see 4.
+    const message = "<proposed_plan>\n# Plan\n</proposed_plan>\n```agent-tiny\na\n\n\nb\n```\n";
+    for (const events of [run(message, { blocks: [TINY] }), complete(message, { blocks: [TINY] })]) {
+      expect(ofType(events, "plan")).toHaveLength(1);
+      const starts = ofType(events, "block_start");
+      expect(starts).toHaveLength(1);
+      expect(lifecycles(events).get(starts[0]!.id)?.filter((type) => type !== "block_delta")).toEqual([
+        "block_start",
+        "block_error",
+      ]);
+    }
+  });
+
+  it("keeps the blank lines of a built-in block beside a registered one", () => {
+    const message = `${fenced("agent-chart", "x")}\n${fenced("agent-html", "<p>a</p>\n\n\n<p>b</p>")}`;
+    expect(ofType(run(message), "html")).toEqual([{ type: "html", content: "<p>a</p>\n\n\n<p>b</p>" }]);
+  });
+
+  it("keeps plan tags inside a registered body as that body", () => {
+    const body = "<proposed_plan>\n# Not a plan\n</proposed_plan>";
+    for (const events of [run(fenced("agent-note", body)), complete(fenced("agent-note", body))]) {
+      expect(ofType(events, "plan")).toEqual([]);
+      expect(ofType(events, "block").map((ev) => ev.content)).toEqual([body]);
+    }
+  });
+
+  it("keeps a block example inside an unfinished registered body as text", () => {
+    const message = 'Intro\n```agent-note\n```agent-question\n{"question":"Q?","options":["a","b"]}```';
+    for (const events of [run(message), complete(message)]) {
+      expect(ofType(events, "question")).toEqual([]);
+      expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+    }
+    const [start] = ofType(run(message), "block_start");
+    expect(ofType(run(message), "block_end")).toEqual([{ type: "block_end", id: start!.id, as: "text" }]);
+  });
+
+  it("still lifts the first block of each built-in kind once, beside registered blocks", () => {
+    const question = '```agent-question\n{"question":"Q?","options":["a","b"]}\n```';
+    const message = [fenced("agent-chart", "x"), question, "Between.", question, fenced("agent-html", "<p>p</p>")].join("\n");
+    const events = run(message);
+    expect(ofType(events, "question")).toHaveLength(1);
+    expect(ofType(events, "html")).toHaveLength(1);
+    expect(ofType(events, "block")).toHaveLength(1);
+    expect(ofType(events, "assistant_text")[0]!.text).toBe(`Between.\n${question}`);
   });
 });
 
@@ -356,6 +406,17 @@ describe("registration", () => {
     for (const name of ["", "has space", "back`tick", "line\nbreak"]) {
       expect(make({ blocks: [{ name, maxBytes: 10 }] }), JSON.stringify(name)).toThrow();
     }
+  });
+
+  it("refuses a bad registration before announcing the session", () => {
+    const events: ChatStreamEvent[] = [];
+    const create = () =>
+      createChatEventBridge((ev) => events.push(ev), {
+        presetSessionId: "s1",
+        blocks: [{ name: "agent-question", maxBytes: 10 }],
+      });
+    expect(create).toThrow();
+    expect(events).toEqual([]);
   });
 
   it("refuses a cap that is not a positive whole number of bytes", () => {

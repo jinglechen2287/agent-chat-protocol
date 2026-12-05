@@ -1,4 +1,4 @@
-import { A as openingFence, B as stripCodeFence, D as BLOCK_KINDS, E as parseJson, F as threadTitleEvent, H as truncateChatTitle, I as CHAT_TITLE_MAX_LENGTH, L as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as withoutBlocks, O as closingLine, R as fallbackChatTitle, V as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, j as utf8Length, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as normalizeChatTitle } from "../html-BDQrh1GO.js";
+import { A as closedBody, B as CHAT_TITLE_MAX_LENGTH, E as isRecord, F as utf8Length, G as toChatTitleMessages, H as fallbackChatTitle, I as withoutBlocks, K as truncateChatTitle, M as fenceInfo, N as findClosingLine, O as parseJson, P as openingFence, U as normalizeChatTitle, V as CHAT_TITLE_RECENT_MESSAGE_LIMIT, W as stripCodeFence, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as isPlanOpening, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planAt, p as parseControlsBlock, u as validateViewComponent, x as hasOwn, z as threadTitleEvent } from "../html-1WdCxQJu.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -203,7 +203,7 @@ function createTaskCallTracker(emit) {
 //#endregion
 //#region src/server/registered-blocks.ts
 /**
-* Block kinds a host registers on the bridge beside the built-in ones: how a registration is checked, and how a completed message's registered blocks are found. The streamer (text-stream.ts) reads the same table one line at a time with the same opening, closing and byte-cap rules, so the live stream and the completed message agree on where each block starts and ends and on whether it fits.
+* Block kinds a host registers on the bridge beside the built-in ones, and how a registration is checked. The streamer (text-stream.ts) and the completed-message reader (message-reader.ts) both read the table this builds, with the same opening, closing and byte-cap rules, so the live stream and the completed message agree on where each block starts and ends and on whether it fits.
 *
 * Unlike a built-in kind, a registered kind is lifted at every occurrence, and prose resumes after each one closes. Its body is opaque text, like an agent-html page: only a line holding just ``` closes it.
 */
@@ -230,78 +230,6 @@ function blockTable(blocks = [], builtinHtml = true) {
 	return {
 		builtin,
 		registered
-	};
-}
-/** The first line from `from` on that closes a block, by {@link closingLine}; null when none does. */
-function findClosing(raw, from, json) {
-	for (let lineStart = from;;) {
-		const newline = raw.indexOf("\n", lineStart);
-		const lineEnd = newline === -1 ? raw.length : newline;
-		const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
-		if (close) return {
-			lineStart,
-			end: lineStart + close.end,
-			next: newline === -1 ? raw.length : newline + 1
-		};
-		if (newline === -1) return null;
-		lineStart = newline + 1;
-	}
-}
-/** Finds every registered block in a completed message, reading it one line at a time as the streamer does. An opening fence must end its line. A built-in block's body belongs to that block, so a registered fence inside one stays where it is. Blocks that complete, and blocks over their kind's cap, are cut out of the text; a block still open at the end of the message, or with a blank body, stays in it. */
-function liftRegisteredBlocks(raw, table) {
-	if (table.registered.size === 0) return {
-		text: raw,
-		blocks: []
-	};
-	const blocks = [];
-	const cuts = [];
-	for (let lineStart = 0; lineStart < raw.length;) {
-		const newline = raw.indexOf("\n", lineStart);
-		if (newline === -1) break;
-		const fence = openingFence(raw.slice(lineStart, newline));
-		const bodyStart = newline + 1;
-		const registered = fence && table.registered.get(fence.info);
-		if (!registered) {
-			const builtin = fence && table.builtin.get(fence.info);
-			if (builtin) {
-				const closing = findClosing(raw, bodyStart, builtin.json);
-				if (!closing) break;
-				lineStart = closing.next;
-			} else lineStart = bodyStart;
-			continue;
-		}
-		const closing = findClosing(raw, bodyStart, false);
-		const body = (closing ? raw.slice(bodyStart, closing.lineStart) : raw.slice(bodyStart)).replace(/\r?\n$/, "").replace(/\r\n/g, "\n");
-		const span = {
-			index: lineStart + fence.indent,
-			end: closing ? closing.end : raw.length
-		};
-		if (utf8Length(body) > registered.maxBytes) {
-			blocks.push({
-				name: registered.name,
-				outcome: { type: "too_large" }
-			});
-			cuts.push(span);
-		} else if (!closing || body.trim() === "") blocks.push({
-			name: registered.name,
-			outcome: { type: "text" }
-		});
-		else {
-			blocks.push({
-				name: registered.name,
-				outcome: {
-					type: "block",
-					content: body
-				}
-			});
-			cuts.push(span);
-		}
-		if (!closing) break;
-		lineStart = closing.next;
-	}
-	return {
-		text: cuts.length > 0 ? withoutBlocks(raw, cuts) : raw,
-		blocks
 	};
 }
 //#endregion
@@ -401,7 +329,7 @@ function createTextDeltaStream(table = blockTable()) {
 		if (tag[1] === "") plan = "open";
 		else if (plan === "open") plan = "closed";
 	};
-	/** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and a line that would take the body past its cap cuts the block off. The body is its lines joined by "\n", as the completed parser measures it. */
+	/** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and from the line that would take the body past its cap on, nothing more of it streams. The body is its lines joined by "\n", as the completed message's reader measures it. */
 	const readBlockLine = (block, content, out) => {
 		if (closingLine(content, false)) {
 			mode = "prose";
@@ -412,7 +340,6 @@ function createTextDeltaStream(table = blockTable()) {
 		const bytes = block.bytes + (block.lines > 0 ? 1 : 0) + utf8Length(content);
 		if (bytes > block.kind.maxBytes) {
 			block.tooLarge = true;
-			out.blocks.push({ type: "too_large" });
 			return;
 		}
 		block.bytes = bytes;
@@ -512,55 +439,155 @@ function createTextDeltaStream(table = blockTable()) {
 	};
 }
 //#endregion
-//#region src/server/bridge.ts
+//#region src/server/message-reader.ts
 /**
-* The events one completed assistant message becomes. The agent may end a
-* message with structured plan, question, controls, view, or html blocks.
-* Controls are a complete UI response, so when one is valid all surrounding
-* prose is suppressed and only the panel is emitted. Views and html pages are
-* content like prose: their surrounding text stays. The plan block is lifted
-* first: its body is markdown that may contain any of the fenced blocks, and
-* those belong to the plan, not the turn.
+* What a completed assistant message holds: its prose, and the blocks lifted out of it.
+*
+* A bridge with no registered kinds reads a message as it always has: each built-in parser in turn, on the text the one before it left. A bridge with registered kinds reads it by ownership instead: one scan of the original text, line by line as the streamer reads it, decides which block owns each span, then each parser reads only its own span. So a body is measured as it was written, and nothing inside one block's body (plan tags, another block's fence) is read as a block of its own. The default reader stays as it was so a bridge that registers nothing emits what it did before registered kinds existed.
 */
-function assistantMessageEvents(text, controlsValidator, table, settleBlocks) {
-	const parsedPlan = parseProposedPlan(text);
-	const registered = liftRegisteredBlocks(parsedPlan.text, table);
-	const parsedQuestion = parseQuestionBlock(registered.text);
+function readMessage(raw, table, controlsValidator) {
+	return table.registered.size === 0 ? readInOrder(raw, table, controlsValidator) : readByOwner(raw, table, controlsValidator);
+}
+/** The default reader: the plan first, since its body may show any fence as an example, then each built-in parser on what the one before it left. */
+function readInOrder(raw, table, controlsValidator) {
+	const parsedPlan = parseProposedPlan(raw);
+	const parsedQuestion = parseQuestionBlock(parsedPlan.text);
 	const parsedControls = parseControlsBlock(parsedQuestion.text, controlsValidator);
 	const parsedView = parseViewBlock(parsedControls.text);
 	const parsedHtml = table.builtin.has(BLOCK_KINDS.html.name) ? parseHtmlBlock(parsedView.text) : {
 		text: parsedView.text,
 		html: null
 	};
+	return {
+		text: parsedHtml.text,
+		plan: parsedPlan.plan,
+		question: parsedQuestion.question,
+		controls: parsedControls.controls,
+		view: parsedView.view,
+		html: parsedHtml.html,
+		blocks: []
+	};
+}
+/**
+* The reader for a bridge with registered kinds. It walks the original text one line at a time, as the streamer does:
+*
+* - The first plan tag line opens the plan when it closes and holds a plan; the plan owns everything to its closing tag.
+* - A registered fence opens a block that owns its lines to the next line holding only ```, or to the end of the message.
+* - A built-in fence opens a block that owns its lines to its own closing line, or to the end of the message. Only the first block of each built-in kind is parsed, as the default reader parses only the first.
+*
+* A registered block is lifted when it closes within its cap, and cut out when it passes the cap; one still open at the end of the message, or with a blank body, stays in the prose. The prose is what is left, with blank lines collapsed once at the end.
+*/
+function readByOwner(raw, table, controlsValidator) {
+	const cuts = [];
+	const blocks = [];
+	let plan = null;
+	let planTagSeen = false;
+	const firstBuiltin = /* @__PURE__ */ new Map();
+	for (let lineStart = 0; lineStart < raw.length;) {
+		const newline = raw.indexOf("\n", lineStart);
+		if (newline === -1) break;
+		const line = raw.slice(lineStart, newline);
+		const bodyStart = newline + 1;
+		if (!planTagSeen && isPlanOpening(line)) {
+			planTagSeen = true;
+			const found = planAt(raw, lineStart);
+			if (found) {
+				plan = found.plan;
+				cuts.push(found);
+				lineStart = Math.min(found.end + 1, raw.length);
+				continue;
+			}
+		}
+		const fence = openingFence(line);
+		const registered = fence && table.registered.get(fence.info);
+		const builtin = fence && !registered ? table.builtin.get(fence.info) : void 0;
+		if (!fence || !registered && !builtin) {
+			lineStart = bodyStart;
+			continue;
+		}
+		const closing = findClosingLine(raw, bodyStart, builtin?.json ?? false);
+		const span = {
+			index: lineStart + fence.indent,
+			end: closing ? closing.end : raw.length
+		};
+		if (registered) {
+			const outcome = registeredOutcome(registered, closing ? closedBody(raw, bodyStart, closing) : raw.slice(bodyStart).replace(/\r?\n$/, ""), closing !== null);
+			blocks.push({
+				name: registered.name,
+				outcome
+			});
+			if (outcome.type !== "text") cuts.push(span);
+		} else if (builtin && closing && !firstBuiltin.has(builtin.name)) firstBuiltin.set(builtin.name, span);
+		if (!closing) break;
+		lineStart = closing.next;
+	}
+	/** The first block of a built-in kind, read by its own parser from its own span. A block the parser rejects stays in the prose. */
+	const builtinValue = (name, parse) => {
+		const span = firstBuiltin.get(name);
+		if (!span) return null;
+		const value = parse(raw.slice(span.index, span.end));
+		if (value !== null) cuts.push(span);
+		return value;
+	};
+	const question = builtinValue(BLOCK_KINDS.question.name, (text) => parseQuestionBlock(text).question);
+	const controls = builtinValue(BLOCK_KINDS.controls.name, (text) => parseControlsBlock(text, controlsValidator).controls);
+	const view = builtinValue(BLOCK_KINDS.view.name, (text) => parseViewBlock(text).view);
+	const html = builtinValue(BLOCK_KINDS.html.name, (text) => parseHtmlBlock(text).html);
+	cuts.sort((a, b) => a.index - b.index);
+	return {
+		text: cuts.length > 0 ? withoutBlocks(raw, cuts) : raw,
+		plan,
+		question,
+		controls,
+		view,
+		html,
+		blocks
+	};
+}
+/** How a registered block ends, from its body as written. The cap comes first, so a block over it is cut out even when it never closed. */
+function registeredOutcome(kind, rawBody, closed) {
+	const body = rawBody.replace(/\r\n/g, "\n");
+	if (utf8Length(body) > kind.maxBytes) return { type: "too_large" };
+	if (!closed || body.trim() === "") return { type: "text" };
+	return {
+		type: "block",
+		content: body
+	};
+}
+//#endregion
+//#region src/server/bridge.ts
+/** The events one completed assistant message becomes, from the parts the reader found in it. Controls are a complete UI response, so when one is valid all surrounding prose is suppressed and only the panel is emitted. Views, html pages and registered blocks are content like prose: their surrounding text stays. */
+function assistantMessageEvents(parts, settleBlocks) {
 	const events = [];
-	if (!parsedControls.controls && parsedHtml.text) events.push({
+	if (!parts.controls && parts.text) events.push({
 		type: "assistant_text",
-		text: parsedHtml.text
+		text: parts.text
 	});
-	if (parsedPlan.plan) events.push({
+	if (parts.plan) events.push({
 		type: "plan",
-		...parsedPlan.plan
+		...parts.plan
 	});
-	if (parsedView.view) events.push({
+	if (parts.view) events.push({
 		type: "view",
-		spec: parsedView.view
+		spec: parts.view
 	});
-	if (parsedHtml.html) events.push({
+	if (parts.html) events.push({
 		type: "html",
-		content: parsedHtml.html
+		content: parts.html
 	});
-	events.push(...settleBlocks(registered.blocks));
-	if (parsedQuestion.question) events.push({
+	events.push(...settleBlocks(parts.blocks));
+	if (parts.question) events.push({
 		type: "question",
-		...parsedQuestion.question
+		...parts.question
 	});
-	if (parsedControls.controls) events.push({
+	if (parts.controls) events.push({
 		type: "controls",
-		spec: parsedControls.controls
+		spec: parts.controls
 	});
 	return events;
 }
 function createChatEventBridge(emit, options = {}) {
+	const table = blockTable(options.blocks, options.builtinHtml ?? true);
 	let announcedSessionId = options.knownSessionId;
 	let terminal = false;
 	/** Drops calls once the turn has ended: late runner callbacks must not
@@ -584,7 +611,6 @@ function createChatEventBridge(emit, options = {}) {
 	};
 	if (options.presetSessionId) announceSession(options.presetSessionId);
 	const controlsValidator = options.controlsValidator ?? validateControls;
-	const table = blockTable(options.blocks, options.builtinHtml ?? true);
 	const textStream = createTextDeltaStream(table);
 	let messageIndex = 0;
 	let blockCount = 0;
@@ -593,16 +619,17 @@ function createChatEventBridge(emit, options = {}) {
 		return `block-${blockCount}`;
 	};
 	let streamedBlocks = [];
-	/** The events that end the message's registered blocks. The completed message's blocks match the streamed ones in order while their names agree; a block the stream already cut off for its size needs nothing more. A block the stream never opened gets a `block_start` before its `block` or `block_error`, and nothing when it stays text. A streamed block the completed message doesn't hold ends as text. */
+	/** The events that end the message's registered blocks, all at once when the message completes. The completed message's blocks match the streamed ones in order while their names agree, and each match ends under its streamed id. A block the stream never opened gets a `block_start` before its `block` or `block_error`, and nothing when it stays text. A streamed block the completed message doesn't hold ends as text. */
 	const settleBlocks = (lifted) => {
 		const events = [];
-		let next = 0;
+		let matched = 0;
+		let matching = true;
 		for (const { name, outcome } of lifted) {
-			const streamed = streamedBlocks[next]?.name === name ? streamedBlocks[next] : void 0;
-			next = streamed ? next + 1 : streamedBlocks.length;
-			if (streamed?.ended && outcome.type === "too_large") continue;
-			let id = streamed && !streamed.ended ? streamed.id : void 0;
-			if (streamed) streamed.ended = true;
+			const candidate = matching ? streamedBlocks[matched] : void 0;
+			const streamed = candidate?.name === name ? candidate : void 0;
+			if (streamed) matched += 1;
+			else matching = false;
+			let id = streamed?.id;
 			if (id === void 0) {
 				if (outcome.type === "text") continue;
 				id = nextBlockId();
@@ -630,7 +657,7 @@ function createChatEventBridge(emit, options = {}) {
 				as: "text"
 			});
 		}
-		for (const streamed of streamedBlocks) if (!streamed.ended) events.push({
+		for (const streamed of streamedBlocks.slice(matched)) events.push({
 			type: "block_end",
 			id: streamed.id,
 			as: "text"
@@ -662,8 +689,7 @@ function createChatEventBridge(emit, options = {}) {
 			if (part.type === "open") {
 				const block = {
 					id: nextBlockId(),
-					name: part.name,
-					ended: false
+					name: part.name
 				};
 				streamedBlocks.push(block);
 				emit({
@@ -675,24 +701,15 @@ function createChatEventBridge(emit, options = {}) {
 				continue;
 			}
 			const block = streamedBlocks.at(-1);
-			if (!block) continue;
-			if (part.type === "lines") emit({
+			if (block) emit({
 				type: "block_delta",
 				id: block.id,
 				delta: part.text
 			});
-			else {
-				block.ended = true;
-				emit({
-					type: "block_error",
-					id: block.id,
-					reason: "too_large"
-				});
-			}
 		}
 	};
 	const onAssistantText = (text) => {
-		for (const ev of assistantMessageEvents(text, controlsValidator, table, settleBlocks)) emit(ev);
+		for (const ev of assistantMessageEvents(readMessage(text, table, controlsValidator), settleBlocks)) emit(ev);
 		streamedBlocks = [];
 		textStream.reset();
 		messageIndex += 1;
@@ -830,7 +847,9 @@ const COMPLETES_MESSAGE = /* @__PURE__ */ new Set([
 	"plan",
 	"view",
 	"html",
-	"block"
+	"block",
+	"block_error",
+	"block_end"
 ]);
 /** Iterates a snapshot so a subscriber unsubscribing mid-notification doesn't
 * cause its peers to be skipped, and a broken one can't block the rest. */

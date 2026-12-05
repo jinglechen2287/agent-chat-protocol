@@ -26,27 +26,14 @@ import type {
   ToolUseInfo,
 } from "agent-cli-runner";
 import { PROTOCOL_VERSION, type ChatStreamEvent, type ToolTaskMetadata } from "../events";
-import { parseQuestionBlock } from "../question";
-import { parseProposedPlan } from "../plan";
-import {
-  parseControlsBlock,
-  validateControls,
-  type ControlsSpec,
-} from "../controls";
-import { parseViewBlock, validateViewComponent } from "../view";
-import { parseHtmlBlock } from "../html";
-import { BLOCK_KINDS } from "../block";
+import { validateControls, type ControlsSpec } from "../controls";
+import { validateViewComponent } from "../view";
 import { definedProps, parseJson } from "../guards";
 import { toolCallDetails } from "./tool-details";
 import { createTaskCallTracker } from "./task-tracking";
 import { createTextDeltaStream } from "./text-stream";
-import {
-  blockTable,
-  liftRegisteredBlocks,
-  type BlockTable,
-  type LiftedBlock,
-  type RegisteredBlockKind,
-} from "./registered-blocks";
+import { blockTable, type RegisteredBlockKind } from "./registered-blocks";
+import { readMessage, type LiftedBlock, type MessageParts } from "./message-reader";
 
 export interface ChatEventBridgeOptions {
   /**
@@ -86,40 +73,19 @@ export interface ChatEventBridge {
   fail(err: unknown): void;
 }
 
-/**
- * The events one completed assistant message becomes. The agent may end a
- * message with structured plan, question, controls, view, or html blocks.
- * Controls are a complete UI response, so when one is valid all surrounding
- * prose is suppressed and only the panel is emitted. Views and html pages are
- * content like prose: their surrounding text stays. The plan block is lifted
- * first: its body is markdown that may contain any of the fenced blocks, and
- * those belong to the plan, not the turn.
- */
+/** The events one completed assistant message becomes, from the parts the reader found in it. Controls are a complete UI response, so when one is valid all surrounding prose is suppressed and only the panel is emitted. Views, html pages and registered blocks are content like prose: their surrounding text stays. */
 function assistantMessageEvents(
-  text: string,
-  controlsValidator: (value: unknown) => ControlsSpec | null,
-  table: BlockTable,
+  parts: MessageParts,
   settleBlocks: (blocks: LiftedBlock[]) => ChatStreamEvent[],
 ): ChatStreamEvent[] {
-  const parsedPlan = parseProposedPlan(text);
-  // Registered blocks come out before the built-in ones are looked for, so a built-in fence inside a registered block's body stays in that body.
-  const registered = liftRegisteredBlocks(parsedPlan.text, table);
-  const parsedQuestion = parseQuestionBlock(registered.text);
-  const parsedControls = parseControlsBlock(parsedQuestion.text, controlsValidator);
-  const parsedView = parseViewBlock(parsedControls.text);
-  const parsedHtml = table.builtin.has(BLOCK_KINDS.html.name)
-    ? parseHtmlBlock(parsedView.text)
-    : { text: parsedView.text, html: null };
   const events: ChatStreamEvent[] = [];
-  if (!parsedControls.controls && parsedHtml.text) {
-    events.push({ type: "assistant_text", text: parsedHtml.text });
-  }
-  if (parsedPlan.plan) events.push({ type: "plan", ...parsedPlan.plan });
-  if (parsedView.view) events.push({ type: "view", spec: parsedView.view });
-  if (parsedHtml.html) events.push({ type: "html", content: parsedHtml.html });
-  events.push(...settleBlocks(registered.blocks));
-  if (parsedQuestion.question) events.push({ type: "question", ...parsedQuestion.question });
-  if (parsedControls.controls) events.push({ type: "controls", spec: parsedControls.controls });
+  if (!parts.controls && parts.text) events.push({ type: "assistant_text", text: parts.text });
+  if (parts.plan) events.push({ type: "plan", ...parts.plan });
+  if (parts.view) events.push({ type: "view", spec: parts.view });
+  if (parts.html) events.push({ type: "html", content: parts.html });
+  events.push(...settleBlocks(parts.blocks));
+  if (parts.question) events.push({ type: "question", ...parts.question });
+  if (parts.controls) events.push({ type: "controls", spec: parts.controls });
   return events;
 }
 
@@ -127,6 +93,8 @@ export function createChatEventBridge(
   emit: (ev: ChatStreamEvent) => void,
   options: ChatEventBridgeOptions = {},
 ): ChatEventBridge {
+  // Checked before anything is emitted, so a bad registration announces nothing.
+  const table = blockTable(options.blocks, options.builtinHtml ?? true);
   let announcedSessionId = options.knownSessionId;
   let terminal = false;
 
@@ -158,7 +126,6 @@ export function createChatEventBridge(
   if (options.presetSessionId) announceSession(options.presetSessionId);
 
   const controlsValidator = options.controlsValidator ?? validateControls;
-  const table = blockTable(options.blocks, options.builtinHtml ?? true);
 
   // Fragments carry the index of the message they will become, so a client can
   // keep per-message scratch buffers and discard each one when its completed
@@ -166,24 +133,26 @@ export function createChatEventBridge(
   const textStream = createTextDeltaStream(table);
   let messageIndex = 0;
 
-  // Registered blocks. Each occurrence gets an id unique within the turn; the ones the stream opened in the message being written wait here for the completed message to say how they end. `ended` once one has had its last event, which the stream gives a block that passes its cap.
+  // Registered blocks. Each occurrence gets an id unique within the turn; the ones the stream opened in the message being written wait here for the completed message to say how they end.
   let blockCount = 0;
   const nextBlockId = (): string => {
     blockCount += 1;
     return `block-${blockCount}`;
   };
-  let streamedBlocks: { id: string; name: string; ended: boolean }[] = [];
+  let streamedBlocks: { id: string; name: string }[] = [];
 
-  /** The events that end the message's registered blocks. The completed message's blocks match the streamed ones in order while their names agree; a block the stream already cut off for its size needs nothing more. A block the stream never opened gets a `block_start` before its `block` or `block_error`, and nothing when it stays text. A streamed block the completed message doesn't hold ends as text. */
+  /** The events that end the message's registered blocks, all at once when the message completes. The completed message's blocks match the streamed ones in order while their names agree, and each match ends under its streamed id. A block the stream never opened gets a `block_start` before its `block` or `block_error`, and nothing when it stays text. A streamed block the completed message doesn't hold ends as text. */
   const settleBlocks = (lifted: LiftedBlock[]): ChatStreamEvent[] => {
     const events: ChatStreamEvent[] = [];
-    let next = 0;
+    let matched = 0;
+    let matching = true;
     for (const { name, outcome } of lifted) {
-      const streamed = streamedBlocks[next]?.name === name ? streamedBlocks[next] : undefined;
-      next = streamed ? next + 1 : streamedBlocks.length;
-      if (streamed?.ended && outcome.type === "too_large") continue;
-      let id = streamed && !streamed.ended ? streamed.id : undefined;
-      if (streamed) streamed.ended = true;
+      const candidate = matching ? streamedBlocks[matched] : undefined;
+      const streamed = candidate?.name === name ? candidate : undefined;
+      // After the first block that doesn't match, nothing does.
+      if (streamed) matched += 1;
+      else matching = false;
+      let id = streamed?.id;
       if (id === undefined) {
         if (outcome.type === "text") continue;
         id = nextBlockId();
@@ -193,8 +162,8 @@ export function createChatEventBridge(
       else if (outcome.type === "too_large") events.push({ type: "block_error", id, reason: "too_large" });
       else events.push({ type: "block_end", id, as: "text" });
     }
-    for (const streamed of streamedBlocks) {
-      if (!streamed.ended) events.push({ type: "block_end", id: streamed.id, as: "text" });
+    for (const streamed of streamedBlocks.slice(matched)) {
+      events.push({ type: "block_end", id: streamed.id, as: "text" });
     }
     return events;
   };
@@ -215,25 +184,19 @@ export function createChatEventBridge(
     }
     for (const part of blocks) {
       if (part.type === "open") {
-        const block = { id: nextBlockId(), name: part.name, ended: false };
+        const block = { id: nextBlockId(), name: part.name };
         streamedBlocks.push(block);
         emit({ type: "block_start", id: block.id, name: block.name, index: messageIndex });
         continue;
       }
-      // Lines and cut-offs belong to the block the stream opened last.
+      // Lines belong to the block the stream opened last.
       const block = streamedBlocks.at(-1);
-      if (!block) continue;
-      if (part.type === "lines") {
-        emit({ type: "block_delta", id: block.id, delta: part.text });
-      } else {
-        block.ended = true;
-        emit({ type: "block_error", id: block.id, reason: "too_large" });
-      }
+      if (block) emit({ type: "block_delta", id: block.id, delta: part.text });
     }
   };
 
   const onAssistantText = (text: string): void => {
-    for (const ev of assistantMessageEvents(text, controlsValidator, table, settleBlocks)) emit(ev);
+    for (const ev of assistantMessageEvents(readMessage(text, table, controlsValidator), settleBlocks)) emit(ev);
     // This message is now transcript content; fragments start over for the
     // next one, whether or not this one produced an `assistant_text`.
     streamedBlocks = [];

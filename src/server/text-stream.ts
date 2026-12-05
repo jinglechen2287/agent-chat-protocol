@@ -39,10 +39,8 @@ const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
 export type StreamedBlockPart =
   /** A block of kind `name` opened. */
   | { type: "open"; name: string }
-  /** Completed lines of the open block, newline-terminated and verbatim. */
-  | { type: "lines"; text: string }
-  /** The open block's body passed its kind's cap. None of its lines follow. */
-  | { type: "too_large" };
+  /** Completed lines of the open block, newline-terminated and verbatim. None follow once its body passes its kind's cap. */
+  | { type: "lines"; text: string };
 
 export interface TextStreamResult {
   /** The portion of the pushed text safe to emit as prose ("" when all of it
@@ -55,7 +53,7 @@ export interface TextStreamResult {
    * verbatim — indentation and blank lines are content there. Empty outside
    * html blocks; the closing fence is never included. */
   htmlLines: string[];
-  /** Registered blocks opening, streaming lines, and passing their cap. The closing fence is never included. */
+  /** Registered blocks opening and streaming lines, up to each kind's cap. The closing fence is never included. */
   blocks: StreamedBlockPart[];
 }
 
@@ -149,7 +147,7 @@ export function createTextDeltaStream(table: BlockTable = blockTable()): TextDel
     else if (plan === "open") plan = "closed";
   };
 
-  /** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and a line that would take the body past its cap cuts the block off. The body is its lines joined by "\n", as the completed parser measures it. */
+  /** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and from the line that would take the body past its cap on, nothing more of it streams. The body is its lines joined by "\n", as the completed message's reader measures it. */
   const readBlockLine = (block: OpenBlock, content: string, out: Collected): void => {
     if (closingLine(content, false)) {
       mode = "prose";
@@ -160,7 +158,6 @@ export function createTextDeltaStream(table: BlockTable = blockTable()): TextDel
     const bytes = block.bytes + (block.lines > 0 ? 1 : 0) + utf8Length(content);
     if (bytes > block.kind.maxBytes) {
       block.tooLarge = true;
-      out.blocks.push({ type: "too_large" });
       return;
     }
     block.bytes = bytes;
