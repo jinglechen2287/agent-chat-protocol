@@ -1,5 +1,14 @@
-import { G as CHAT_TITLE_RECENT_MESSAGE_LIMIT, J as normalizeChatTitle, K as ChatTitleMessage, W as CHAT_TITLE_MAX_LENGTH, X as truncateChatTitle, Y as toChatTitleMessages, b as threadTitleEvent, g as ToolCallDetail, h as ThreadTitleEvent, j as ControlsSpec, q as fallbackChatTitle, s as ChatStreamEvent, v as ToolTaskMetadata } from "../events-BUvbcsov.js";
+import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-Yy0OIobx.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
+//#region src/server/registered-blocks.d.ts
+/** One block kind a host registers. */
+interface RegisteredBlockKind {
+  /** The fence's info string: ```` ```agent-chart ````. */
+  name: string;
+  /** The most UTF-8 bytes the block's body may hold. A block that passes it is cut off and ends as `block_error`. */
+  maxBytes: number;
+}
+//#endregion
 //#region src/server/bridge.d.ts
 interface ChatEventBridgeOptions {
   /**
@@ -23,6 +32,10 @@ interface ChatEventBridgeOptions {
    * assistant text as prose, exactly like a malformed block.
    */
   controlsValidator?: (value: unknown) => ControlsSpec | null;
+  /** Block kinds the host adds beside the built-in ones, each a fence name and a byte cap. Every occurrence streams as `block_start` and `block_delta` under its own id and ends as `block`, `block_error` or `block_end`. A fence no kind names stays assistant text. Throws on a name a built-in kind has, a name given twice, a name no fence can carry, or a cap that isn't a positive whole number of bytes. */
+  blocks?: readonly RegisteredBlockKind[];
+  /** Whether ```` ```agent-html ```` is the built-in page block, emitted as `html` and `html_delta`. Default true. With false, agent-html is a fence like any other: register it in `blocks` to stream it as a block, or leave it out to keep it as text. */
+  builtinHtml?: boolean;
 }
 interface ChatEventBridge {
   /** Wire these into the runner's run options. */
@@ -60,22 +73,9 @@ interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /**
-   * Notifies current subscribers of the event and keeps it for replay. A
-   * fragment (`assistant_text_delta`, `view_line`, `html_delta`) is
-   * accumulated per message index, outside the replay buffer: a fragment per
-   * token would make every reattach replay thousands of frames to rebuild
-   * content the completed message supersedes. Every other event is appended to
-   * `task.events`.
-   */
+  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments; `block`, `block_error` and `block_end` drop their block's. */
   push(task: TurnTask, ev: ChatStreamEvent): void;
-  /**
-   * Everything a (re)attaching client needs, in order: `task.events`, then for
-   * each in-flight message, by index: one `assistant_text_delta` holding its
-   * text so far, its `view_line` events in arrival order, and one `html_delta`
-   * holding its html so far. Empty parts are left out. A client that applies
-   * these lands where a continuously connected one already is.
-   */
+  /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, and one `block_delta` per open block holding its body so far, in the order the blocks started. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
   replay(task: TurnTask): ChatStreamEvent[];
   /** Returns an unsubscribe function. A stale handle (deleted or replaced)
    * hears nothing, and its unsubscribe does nothing. */
@@ -178,5 +178,5 @@ interface ThreadTitleResult {
  */
 declare function createThreadTitleGenerator(options: ChatTitleGeneratorOptions): (request: ThreadTitleRequest) => Promise<ThreadTitleResult>;
 //#endregion
-export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, type ChatEventBridge, type ChatEventBridgeOptions, type ChatTitleGeneratorOptions, type ChatTitleMessage, type ChatTitleProvider, type ChatTitleRunRequest, type ChatTitleRunResult, type ChatTitleRunner, type ChatTitleSource, type CompleteOptions, type TaskStore, type TaskStoreOptions, type ThreadTitleEvent, type ThreadTitleRequest, type ThreadTitleResult, type TurnTask, createChatEventBridge, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, threadTitleEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
+export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, type ChatEventBridge, type ChatEventBridgeOptions, type ChatTitleGeneratorOptions, type ChatTitleMessage, type ChatTitleProvider, type ChatTitleRunRequest, type ChatTitleRunResult, type ChatTitleRunner, type ChatTitleSource, type CompleteOptions, type RegisteredBlockKind, type TaskStore, type TaskStoreOptions, type ThreadTitleEvent, type ThreadTitleRequest, type ThreadTitleResult, type TurnTask, createChatEventBridge, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, threadTitleEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
 //# sourceMappingURL=index.d.ts.map

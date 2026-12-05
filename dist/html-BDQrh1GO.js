@@ -83,7 +83,7 @@ function toChatTitleMessages(messages, limit = 12, project) {
 * Version of this event contract. Servers include it on `session_started` so
 * clients replaying buffered events across a deploy can detect skew.
 */
-const PROTOCOL_VERSION = 16;
+const PROTOCOL_VERSION = 17;
 /** True for the three events that end a turn's stream: `done`, `aborted`,
 * `error`. After one of these, no further events arrive for the turn. */
 function isTerminalEvent(ev) {
@@ -255,7 +255,26 @@ function fencedBlockFinder(kind) {
 * to one blank line and the result is trimmed.
 */
 function withoutBlock(raw, block) {
-	return (raw.slice(0, block.index) + raw.slice(block.end)).replace(/\n{3,}/g, "\n\n").trim();
+	return withoutBlocks(raw, [block]);
+}
+/** `raw` with each block cut out, by {@link withoutBlock}'s rule. The blocks come in order and don't overlap. */
+function withoutBlocks(raw, blocks) {
+	let text = "";
+	let from = 0;
+	for (const block of blocks) {
+		text += raw.slice(from, block.index);
+		from = block.end;
+	}
+	return (text + raw.slice(from)).replace(/\n{3,}/g, "\n\n").trim();
+}
+/** `line` read as an opening fence, as the streamer reads one: a ``` after `indent` spaces or tabs, then the info string. Undefined for any other line. */
+function openingFence(line) {
+	const opening = /^[ \t]*```/.exec(line);
+	if (!opening) return void 0;
+	return {
+		indent: opening[0].length - 3,
+		info: fenceInfo(line.slice(opening[0].length))
+	};
 }
 /**
 * Finds the first block and decodes its body. A block that `decode` rejects
@@ -1189,6 +1208,6 @@ function parseHtmlBlock(raw) {
 	};
 }
 //#endregion
-export { PROTOCOL_VERSION as A, isNonEmptyString as C, BLOCK_KINDS as D, parseJson as E, fallbackChatTitle as F, normalizeChatTitle as I, stripCodeFence as L, threadTitleEvent as M, CHAT_TITLE_MAX_LENGTH as N, closingLine as O, CHAT_TITLE_RECENT_MESSAGE_LIMIT as P, toChatTitleMessages as R, isIndex as S, memberOf as T, validateQuestionList as _, VIEW_CATALOG as a, hasText as b, validateViewComponent as c, parseControlsBlock as d, validateControls as f, validateQuestionItem as g, parseQuestionBlock as h, parseProposedPlan as i, isTerminalEvent as j, fenceInfo as k, validateViewSpec as l, formatQuestionAnswers as m, parseHtmlBlock as n, VIEW_PROMPT as o, valuesEqual as p, parseHtmlFrameMessage as r, parseViewBlock as s, HTML_SEND_MAX as t, initialControlValues as u, definedProps as v, isRecord as w, isFiniteNumber as x, hasOwn as y, truncateChatTitle as z };
+export { openingFence as A, stripCodeFence as B, isNonEmptyString as C, BLOCK_KINDS as D, parseJson as E, threadTitleEvent as F, truncateChatTitle as H, CHAT_TITLE_MAX_LENGTH as I, CHAT_TITLE_RECENT_MESSAGE_LIMIT as L, withoutBlocks as M, PROTOCOL_VERSION as N, closingLine as O, isTerminalEvent as P, fallbackChatTitle as R, isIndex as S, memberOf as T, toChatTitleMessages as V, validateQuestionList as _, VIEW_CATALOG as a, hasText as b, validateViewComponent as c, parseControlsBlock as d, validateControls as f, validateQuestionItem as g, parseQuestionBlock as h, parseProposedPlan as i, utf8Length as j, fenceInfo as k, validateViewSpec as l, formatQuestionAnswers as m, parseHtmlBlock as n, VIEW_PROMPT as o, valuesEqual as p, parseHtmlFrameMessage as r, parseViewBlock as s, HTML_SEND_MAX as t, initialControlValues as u, definedProps as v, isRecord as w, isFiniteNumber as x, hasOwn as y, normalizeChatTitle as z };
 
-//# sourceMappingURL=html-CgbJw3fM.js.map
+//# sourceMappingURL=html-BDQrh1GO.js.map

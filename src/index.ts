@@ -31,6 +31,7 @@ export {
   type AttachmentRef,
   type PendingMessage,
   type BackgroundAgentStatus,
+  type BlockErrorReason,
   type ChatEventOf,
   type ChatStreamEvent,
   type CompactionPhase,

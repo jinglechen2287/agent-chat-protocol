@@ -12,6 +12,8 @@ export {
   type ChatEventBridgeOptions,
 } from "./bridge";
 
+export type { RegisteredBlockKind } from "./registered-blocks";
+
 export {
   createTaskStore,
   type CompleteOptions,

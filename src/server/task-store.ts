@@ -37,22 +37,9 @@ export interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /**
-   * Notifies current subscribers of the event and keeps it for replay. A
-   * fragment (`assistant_text_delta`, `view_line`, `html_delta`) is
-   * accumulated per message index, outside the replay buffer: a fragment per
-   * token would make every reattach replay thousands of frames to rebuild
-   * content the completed message supersedes. Every other event is appended to
-   * `task.events`.
-   */
+  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments; `block`, `block_error` and `block_end` drop their block's. */
   push(task: TurnTask, ev: ChatStreamEvent): void;
-  /**
-   * Everything a (re)attaching client needs, in order: `task.events`, then for
-   * each in-flight message, by index: one `assistant_text_delta` holding its
-   * text so far, its `view_line` events in arrival order, and one `html_delta`
-   * holding its html so far. Empty parts are left out. A client that applies
-   * these lands where a continuously connected one already is.
-   */
+  /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, and one `block_delta` per open block holding its body so far, in the order the blocks started. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
   replay(task: TurnTask): ChatStreamEvent[];
   /** Returns an unsubscribe function. A stale handle (deleted or replaced)
    * hears nothing, and its unsubscribe does nothing. */
@@ -72,21 +59,27 @@ interface MessageScratch {
   html: string;
 }
 
+/** One open registered block's body so far, and the message it is in. */
+interface BlockScratch {
+  index: number;
+  content: string;
+}
+
 /** The store's own record of a task: the handle it gave out, and the state no
  * caller touches. */
 interface Entry {
   task: { id: string; events: ChatStreamEvent[]; done: boolean; abort: AbortController };
   /** Fragments keyed by message index. */
   scratch: Map<number, MessageScratch>;
+  /** Open registered blocks keyed by id, in the order they started. Each block's own last event drops it, not its message's completion: the bridge ends a message's blocks after its `assistant_text`. */
+  blocks: Map<string, BlockScratch>;
   subscribers: Set<Listener>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
 const DEFAULT_COMPLETE_TTL_MS = 5 * 60_000;
 
-/** The events an in-flight assistant message resolves into. Once one is
- * buffered, every fragment held so far describes content the transcript now
- * owns. */
+/** The events an in-flight assistant message resolves into. Once one is buffered, every message fragment held so far describes content the transcript now owns. */
 const COMPLETES_MESSAGE: ReadonlySet<ChatStreamEvent["type"]> = new Set([
   "assistant_text",
   "question",
@@ -94,6 +87,7 @@ const COMPLETES_MESSAGE: ReadonlySet<ChatStreamEvent["type"]> = new Set([
   "plan",
   "view",
   "html",
+  "block",
 ]);
 
 /** Iterates a snapshot so a subscriber unsubscribing mid-notification doesn't
@@ -118,8 +112,7 @@ function scratchFor(entry: Entry, index: number): MessageScratch {
   return scratch;
 }
 
-/** Keeps `ev` for replay: a fragment in its message's scratch, anything else
- * in the buffer. */
+/** Keeps `ev` for replay: a fragment in its message's or its block's scratch, anything else in the buffer. */
 function keep(entry: Entry, ev: ChatStreamEvent): void {
   switch (ev.type) {
     case "assistant_text_delta":
@@ -131,18 +124,41 @@ function keep(entry: Entry, ev: ChatStreamEvent): void {
     case "html_delta":
       scratchFor(entry, ev.index).html += ev.delta;
       return;
-    default:
-      if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
-      entry.task.events.push(ev);
+    case "block_delta": {
+      // A block the store never saw start has no message to replay under.
+      const block = entry.blocks.get(ev.id);
+      if (block) block.content += ev.delta;
+      return;
+    }
+    case "block_start":
+      entry.blocks.set(ev.id, { index: ev.index, content: "" });
+      break;
+    case "block":
+    case "block_error":
+    case "block_end":
+      entry.blocks.delete(ev.id);
+      break;
   }
+  if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
+  entry.task.events.push(ev);
 }
 
 /** One message's scratch as the events that rebuild it. */
-function scratchEvents(index: number, scratch: MessageScratch): ChatStreamEvent[] {
+function scratchEvents(index: number, scratch: MessageScratch | undefined): ChatStreamEvent[] {
+  if (!scratch) return [];
   const events: ChatStreamEvent[] = [];
   if (scratch.text) events.push({ type: "assistant_text_delta", index, delta: scratch.text });
   events.push(...scratch.viewLines);
   if (scratch.html) events.push({ type: "html_delta", index, delta: scratch.html });
+  return events;
+}
+
+/** The open blocks of message `index` as the deltas that rebuild them. */
+function blockEvents(blocks: ReadonlyMap<string, BlockScratch>, index: number): ChatStreamEvent[] {
+  const events: ChatStreamEvent[] = [];
+  for (const [id, block] of blocks) {
+    if (block.index === index && block.content) events.push({ type: "block_delta", id, delta: block.content });
+  }
   return events;
 }
 
@@ -177,6 +193,7 @@ export function createTaskStore(options: TaskStoreOptions = {}): TaskStore {
       const entry: Entry = {
         task: { id, events: [], done: false, abort: new AbortController() },
         scratch: new Map(),
+        blocks: new Map(),
         subscribers: new Set(),
       };
       entries.set(id, entry);
@@ -193,9 +210,14 @@ export function createTaskStore(options: TaskStoreOptions = {}): TaskStore {
     replay(task) {
       const entry = entryOf(task);
       if (!entry) return [...task.events];
-      const pending = [...entry.scratch.entries()]
-        .sort(([a], [b]) => a - b)
-        .flatMap(([index, scratch]) => scratchEvents(index, scratch));
+      const indexes = new Set(entry.scratch.keys());
+      for (const block of entry.blocks.values()) indexes.add(block.index);
+      const pending = [...indexes]
+        .sort((a, b) => a - b)
+        .flatMap((index) => [
+          ...scratchEvents(index, entry.scratch.get(index)),
+          ...blockEvents(entry.blocks, index),
+        ]);
       return [...entry.task.events, ...pending];
     },
 
@@ -217,6 +239,7 @@ export function createTaskStore(options: TaskStoreOptions = {}): TaskStore {
       // The buffered terminal event and the persisted transcript are now
       // authoritative; nothing should replay half-written content over them.
       entry.scratch.clear();
+      entry.blocks.clear();
       const timer = setTimeout(() => {
         entries.delete(task.id);
       }, completeOptions.ttlMs ?? defaultTtl);

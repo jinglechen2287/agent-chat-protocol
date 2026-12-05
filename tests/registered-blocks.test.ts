@@ -1,0 +1,366 @@
+import { describe, expect, it } from "vitest";
+import type { ChatEventOf, ChatStreamEvent } from "../src/index";
+import { createChatEventBridge, type ChatEventBridgeOptions } from "../src/server/index";
+
+const CHART = { name: "agent-chart", maxBytes: 64 };
+const NOTE = { name: "agent-note", maxBytes: 1_000 };
+
+/** Streams `message` in chunks of `size`, then completes it. */
+function run(
+  message: string,
+  options: ChatEventBridgeOptions = { blocks: [CHART, NOTE] },
+  size = 5,
+): ChatStreamEvent[] {
+  const events: ChatStreamEvent[] = [];
+  const bridge = createChatEventBridge((ev) => events.push(ev), options);
+  for (let at = 0; at < message.length; at += size) {
+    bridge.callbacks.onAssistantTextDelta(message.slice(at, at + size));
+  }
+  bridge.callbacks.onAssistantText(message);
+  return events;
+}
+
+/** Completes `message` with no deltas before it. */
+function complete(message: string, options: ChatEventBridgeOptions = { blocks: [CHART, NOTE] }): ChatStreamEvent[] {
+  const events: ChatStreamEvent[] = [];
+  createChatEventBridge((ev) => events.push(ev), options).callbacks.onAssistantText(message);
+  return events;
+}
+
+const BLOCK_TYPES = new Set(["block_start", "block_delta", "block", "block_error", "block_end"]);
+const blockEvents = (events: ChatStreamEvent[]) => events.filter((ev) => BLOCK_TYPES.has(ev.type));
+const ofType = <K extends ChatStreamEvent["type"]>(events: ChatStreamEvent[], type: K) =>
+  events.filter((ev): ev is ChatEventOf<K> => ev.type === type);
+const deltasOf = (events: ChatStreamEvent[], id: string): string =>
+  ofType(events, "block_delta").flatMap((ev) => (ev.id === id ? [ev.delta] : [])).join("");
+const prose = (events: ChatStreamEvent[]): string =>
+  ofType(events, "assistant_text_delta").map((ev) => ev.delta).join("");
+
+/** Each id's events, in order, by type. */
+function lifecycles(events: ChatStreamEvent[]): Map<string, string[]> {
+  const byId = new Map<string, string[]>();
+  for (const ev of blockEvents(events)) {
+    const id = (ev as { id: string }).id;
+    byId.set(id, [...(byId.get(id) ?? []), ev.type]);
+  }
+  return byId;
+}
+
+const fenced = (name: string, body: string): string => `\`\`\`${name}\n${body}\n\`\`\``;
+
+describe("a registered block kind", () => {
+  it("streams its lines under an occurrence id and completes as a block", () => {
+    const message = `Here is the chart.\n\n${fenced("agent-chart", "a,1\nb,2")}\n\nThat is all.`;
+    const events = run(message);
+    const [start] = ofType(events, "block_start");
+    expect(start).toEqual({ type: "block_start", id: start!.id, name: "agent-chart", index: 0 });
+    expect(deltasOf(events, start!.id)).toBe("a,1\nb,2\n");
+    expect(ofType(events, "block")).toEqual([
+      { type: "block", id: start!.id, name: "agent-chart", content: "a,1\nb,2" },
+    ]);
+    expect(ofType(events, "assistant_text")).toEqual([
+      { type: "assistant_text", text: "Here is the chart.\n\nThat is all." },
+    ]);
+    expect(prose(events)).not.toContain("a,1");
+  });
+
+  it("keeps two blocks of one kind in a message apart", () => {
+    const message = [fenced("agent-chart", "first"), "Between.", fenced("agent-chart", "second"), ""].join("\n");
+    const events = run(message);
+    const starts = ofType(events, "block_start");
+    expect(starts).toHaveLength(2);
+    expect(starts[0]!.id).not.toBe(starts[1]!.id);
+    expect(deltasOf(events, starts[0]!.id)).toBe("first\n");
+    expect(deltasOf(events, starts[1]!.id)).toBe("second\n");
+    expect(ofType(events, "block")).toEqual([
+      { type: "block", id: starts[0]!.id, name: "agent-chart", content: "first" },
+      { type: "block", id: starts[1]!.id, name: "agent-chart", content: "second" },
+    ]);
+    // Prose resumes after a registered block closes.
+    expect(prose(events)).toContain("Between.");
+  });
+
+  it("gives every occurrence in a turn its own id", () => {
+    const events: ChatStreamEvent[] = [];
+    const bridge = createChatEventBridge((ev) => events.push(ev), { blocks: [CHART] });
+    const message = fenced("agent-chart", "x");
+    for (let i = 0; i < 3; i += 1) {
+      bridge.callbacks.onAssistantTextDelta(message);
+      bridge.callbacks.onAssistantText(message);
+    }
+    const ids = ofType(events, "block").map((ev) => ev.id);
+    expect(new Set(ids).size).toBe(3);
+    expect(ofType(events, "block_start").map((ev) => ev.index)).toEqual([0, 1, 2]);
+  });
+
+  it("streams kinds of different names side by side", () => {
+    const events = run([fenced("agent-note", "remember"), fenced("agent-chart", "c,3"), ""].join("\n"));
+    expect(ofType(events, "block").map((ev) => [ev.name, ev.content])).toEqual([
+      ["agent-note", "remember"],
+      ["agent-chart", "c,3"],
+    ]);
+  });
+
+  it("keeps indentation and blank lines in its content, and reads CRLF as LF", () => {
+    const events = run("```agent-note\r\n  indented\r\n\r\nlast\r\n```\r\n");
+    const [start] = ofType(events, "block_start");
+    expect(deltasOf(events, start!.id)).toBe("  indented\n\nlast\n");
+    expect(ofType(events, "block")[0]!.content).toBe("  indented\n\nlast");
+  });
+
+  it("opens at an indented fence, as the built-in kinds do", () => {
+    const events = run("Steps:\n  ```agent-note\n  body\n  ```\n");
+    expect(ofType(events, "block")[0]!.content).toBe("  body");
+  });
+
+  it("does not depend on where the chunks split", () => {
+    const message = `Intro\n${fenced("agent-chart", "a,1\nb,2")}\nmid\n${fenced("agent-note", "n")}\nend`;
+    const whole = summary(run(message, undefined, message.length));
+    for (let size = 1; size < 12; size += 1) {
+      expect(summary(run(message, undefined, size)), `chunks of ${size}`).toEqual(whole);
+    }
+  });
+});
+
+/** Chunking changes how fragments group, not what they add up to: the events other than fragments, the prose, and what each id's deltas add up to. */
+function summary(events: ChatStreamEvent[]) {
+  const ids = ofType(events, "block_start").map((ev) => ev.id);
+  return {
+    events: events.filter((ev) => ev.type !== "assistant_text_delta" && ev.type !== "block_delta"),
+    prose: prose(events),
+    blocks: ids.map((id) => deltasOf(events, id)),
+  };
+}
+
+describe("fences that are not registered blocks", () => {
+  it("leaves an unregistered fence in the assistant text", () => {
+    const message = `Look:\n${fenced("agent-table", "a|b")}\nDone.`;
+    const events = run(message);
+    expect(blockEvents(events)).toEqual([]);
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+    expect(prose(events)).toBe(message);
+  });
+
+  it("does not lift a registered fence inside a plan", () => {
+    const message = `<proposed_plan>\n# Plan\n${fenced("agent-chart", "x")}\n</proposed_plan>`;
+    const events = run(message);
+    expect(blockEvents(events)).toEqual([]);
+    expect(ofType(events, "plan")[0]!.planMarkdown).toContain("```agent-chart");
+  });
+
+  it("does not lift a registered fence inside a built-in block", () => {
+    const events = run(`\`\`\`agent-html\n<pre>\n\`\`\`agent-chart\n</pre>\n\`\`\``);
+    expect(blockEvents(events)).toEqual([]);
+    expect(ofType(events, "html")).toHaveLength(1);
+  });
+});
+
+describe("a registered block that does not complete as a block", () => {
+  it("completes as text when the message ends with it still open", () => {
+    const message = "Partial:\n```agent-chart\na,1\nb,";
+    const events = run(message);
+    const [start] = ofType(events, "block_start");
+    expect(deltasOf(events, start!.id)).toBe("a,1\n");
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+    expect(ofType(events, "block_end")).toEqual([{ type: "block_end", id: start!.id, as: "text" }]);
+    expect(ofType(events, "block")).toEqual([]);
+  });
+
+  it("completes a blank block as text", () => {
+    const message = "Empty:\n```agent-chart\n  \n```";
+    const events = run(message);
+    const [start] = ofType(events, "block_start");
+    expect(ofType(events, "block_end")).toEqual([{ type: "block_end", id: start!.id, as: "text" }]);
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+  });
+
+  it("emits nothing for an open block the stream never showed", () => {
+    const message = "Partial:\n```agent-chart\na,1";
+    const events = complete(message);
+    expect(blockEvents(events)).toEqual([]);
+    expect(events).toEqual([{ type: "assistant_text", text: message }]);
+  });
+});
+
+describe("the byte cap", () => {
+  // Three bytes per "€": 21 of them is 63 bytes, one under CHART's cap of 64.
+  const fits = "€".repeat(21) + "x";
+  const over = "€".repeat(21) + "xy";
+
+  it("measures content in UTF-8 bytes, up to and including the cap", () => {
+    for (const events of [run(fenced("agent-chart", fits)), complete(fenced("agent-chart", fits))]) {
+      expect(ofType(events, "block").map((ev) => ev.content)).toEqual([fits]);
+      expect(ofType(events, "block_error")).toEqual([]);
+    }
+  });
+
+  it("cuts a block off once it passes the cap, while it streams", () => {
+    const events: ChatStreamEvent[] = [];
+    const bridge = createChatEventBridge((ev) => events.push(ev), { blocks: [CHART] });
+    bridge.callbacks.onAssistantTextDelta(`Intro\n\`\`\`agent-chart\n${"a".repeat(40)}\n`);
+    expect(ofType(events, "block_error")).toEqual([]);
+    bridge.callbacks.onAssistantTextDelta(`${"b".repeat(40)}\n`);
+    const [start] = ofType(events, "block_start");
+    expect(ofType(events, "block_error")).toEqual([{ type: "block_error", id: start!.id, reason: "too_large" }]);
+    const streamed = deltasOf(events, start!.id).length;
+    bridge.callbacks.onAssistantTextDelta(`${"c".repeat(40)}\n\`\`\`\nAfter.`);
+    // Nothing more of it streams, and the prose after it does.
+    expect(deltasOf(events, start!.id).length).toBe(streamed);
+    expect(streamed).toBeLessThanOrEqual(CHART.maxBytes + 1);
+    expect(prose(events)).toBe("Intro\nAfter.");
+  });
+
+  it("completes a block over the cap as one block_error, and drops it from the text", () => {
+    const message = `Before.\n\n${fenced("agent-chart", over)}\n\nAfter.`;
+    for (const events of [run(message), complete(message)]) {
+      const [start] = ofType(events, "block_start");
+      expect(lifecycles(events).get(start!.id)?.filter((type) => type !== "block_delta")).toEqual([
+        "block_start",
+        "block_error",
+      ]);
+      expect(ofType(events, "block_error")).toEqual([{ type: "block_error", id: start!.id, reason: "too_large" }]);
+      expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: "Before.\n\nAfter." }]);
+    }
+  });
+
+  it("cuts off an open block over the cap instead of keeping it as text", () => {
+    const message = `Before.\n\`\`\`agent-chart\n${over}\nmore`;
+    for (const events of [run(message), complete(message)]) {
+      expect(ofType(events, "block_error")).toHaveLength(1);
+      expect(ofType(events, "block_end")).toEqual([]);
+      expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: "Before." }]);
+    }
+  });
+
+  it("applies each kind's own cap", () => {
+    const body = "n".repeat(500);
+    const events = run([fenced("agent-note", body), fenced("agent-chart", body), ""].join("\n"));
+    expect(ofType(events, "block").map((ev) => ev.name)).toEqual(["agent-note"]);
+    expect(ofType(events, "block_error")).toHaveLength(1);
+  });
+});
+
+describe("every occurrence's lifecycle", () => {
+  const MESSAGES = [
+    `Intro\n${fenced("agent-chart", "a")}\nmid\n${fenced("agent-chart", "b")}\nend`,
+    `${fenced("agent-chart", "x".repeat(200))}\n${fenced("agent-note", "kept")}`,
+    "```agent-note\nleft open",
+    "```agent-chart\n\n```\n```agent-note\nfine\n```",
+    `\`\`\`agent-question\n{"question":"Q?","options":["a","b"]}\n\`\`\`\n${fenced("agent-note", "after a question")}`,
+  ];
+
+  for (const message of MESSAGES) {
+    it(`starts once and ends once: ${JSON.stringify(message.slice(0, 40))}`, () => {
+      for (const events of [run(message), run(message, undefined, 1), complete(message)]) {
+        for (const [id, types] of lifecycles(events)) {
+          expect(types[0], id).toBe("block_start");
+          const ends = types.filter((type) => type === "block" || type === "block_error" || type === "block_end");
+          expect(ends, id).toHaveLength(1);
+          expect(types.at(-1), id).toBe(ends[0]);
+        }
+      }
+    });
+  }
+
+  it("lifts a registered block that follows a built-in block when the message completes", () => {
+    const events = run(MESSAGES[4]!);
+    expect(ofType(events, "question")).toHaveLength(1);
+    expect(ofType(events, "block").map((ev) => ev.content)).toEqual(["after a question"]);
+  });
+});
+
+describe("a completed message that differs from what streamed", () => {
+  it("ends a streamed block the completed message doesn't hold as text", () => {
+    const events: ChatStreamEvent[] = [];
+    const bridge = createChatEventBridge((ev) => events.push(ev), { blocks: [CHART, NOTE] });
+    bridge.callbacks.onAssistantTextDelta("```agent-chart\na,1\n");
+    bridge.callbacks.onAssistantText(`Just prose.\n${fenced("agent-note", "n")}`);
+    const [chart, note] = ofType(events, "block_start");
+    expect(chart!.name).toBe("agent-chart");
+    expect(note!.name).toBe("agent-note");
+    expect(lifecycles(events).get(chart!.id)).toEqual(["block_start", "block_delta", "block_end"]);
+    expect(lifecycles(events).get(note!.id)).toEqual(["block_start", "block"]);
+  });
+
+  it("gives a block that fits an id of its own when the stream cut that occurrence off", () => {
+    const events: ChatStreamEvent[] = [];
+    const bridge = createChatEventBridge((ev) => events.push(ev), { blocks: [CHART] });
+    bridge.callbacks.onAssistantTextDelta(`\`\`\`agent-chart\n${"x".repeat(100)}\n`);
+    bridge.callbacks.onAssistantText(fenced("agent-chart", "small"));
+    const [cut, kept] = ofType(events, "block_start");
+    expect(lifecycles(events).get(cut!.id)).toEqual(["block_start", "block_error"]);
+    expect(lifecycles(events).get(kept!.id)).toEqual(["block_start", "block"]);
+  });
+});
+
+describe("the built-in agent-html kind", () => {
+  const page = fenced("agent-html", "<p>page</p>");
+
+  it("keeps today's html events when builtinHtml is left at its default", () => {
+    const events = run(`Page:\n${page}`);
+    expect(ofType(events, "html")).toEqual([{ type: "html", content: "<p>page</p>" }]);
+    expect(ofType(events, "html_delta").map((ev) => ev.delta).join("")).toBe("<p>page</p>\n");
+    expect(blockEvents(events)).toEqual([]);
+  });
+
+  it("streams agent-html as a registered block when builtinHtml is off", () => {
+    const events = run(`Page:\n${page}`, { builtinHtml: false, blocks: [{ name: "agent-html", maxBytes: 262_144 }] });
+    expect(ofType(events, "html")).toEqual([]);
+    expect(ofType(events, "html_delta")).toEqual([]);
+    expect(ofType(events, "block")).toEqual([
+      { type: "block", id: ofType(events, "block_start")[0]!.id, name: "agent-html", content: "<p>page</p>" },
+    ]);
+  });
+
+  it("leaves agent-html as text when builtinHtml is off and nothing registers it", () => {
+    const message = `Page:\n${page}\nDone.`;
+    const events = run(message, { builtinHtml: false });
+    expect(ofType(events, "html")).toEqual([]);
+    expect(prose(events)).toBe(message);
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+  });
+
+  // Registering a kind must not change what a message without it becomes.
+  const UNCHANGED = [
+    "Just prose.",
+    `Page:\n${page}\nafter`,
+    `\`\`\`agent-view\n{"id":"root","type":"Text","value":"v"}\n\`\`\`\nouter`,
+    `Pick:\n\`\`\`agent-question\n{"question":"Q?","options":["a","b"]}\n\`\`\``,
+    "<proposed_plan>\n# T\n```agent-html\n<p>x</p>\n```\n</proposed_plan>\nafter",
+    "Run:\n```sh\nbun test\n```\nDone.",
+    "```agent-html\n<p>unclosed",
+  ];
+  for (const message of UNCHANGED) {
+    it(`emits the same events with and without registered kinds: ${JSON.stringify(message.slice(0, 30))}`, () => {
+      expect(run(message, { blocks: [CHART] })).toEqual(run(message, {}));
+      expect(run(message, { blocks: [CHART] }, 1)).toEqual(run(message, {}, 1));
+    });
+  }
+});
+
+describe("registration", () => {
+  const make = (options: ChatEventBridgeOptions) => () => createChatEventBridge(() => {}, options);
+
+  it("refuses a kind named like a built-in block", () => {
+    expect(make({ blocks: [{ name: "agent-question", maxBytes: 10 }] })).toThrow();
+    expect(make({ blocks: [{ name: "agent-view", maxBytes: 10 }] })).toThrow();
+    expect(make({ blocks: [{ name: "agent-html", maxBytes: 10 }] })).toThrow();
+    expect(make({ builtinHtml: true, blocks: [{ name: "agent-html", maxBytes: 10 }] })).toThrow();
+  });
+
+  it("refuses two kinds of one name", () => {
+    expect(make({ blocks: [CHART, { ...CHART, maxBytes: 5 }] })).toThrow();
+  });
+
+  it("refuses a name a fence cannot carry", () => {
+    for (const name of ["", "has space", "back`tick", "line\nbreak"]) {
+      expect(make({ blocks: [{ name, maxBytes: 10 }] }), JSON.stringify(name)).toThrow();
+    }
+  });
+
+  it("refuses a cap that is not a positive whole number of bytes", () => {
+    for (const maxBytes of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(make({ blocks: [{ name: "agent-chart", maxBytes }] }), String(maxBytes)).toThrow();
+    }
+  });
+});

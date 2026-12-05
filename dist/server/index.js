@@ -1,4 +1,4 @@
-import { D as BLOCK_KINDS, E as parseJson, F as fallbackChatTitle, I as normalizeChatTitle, L as stripCodeFence, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, O as closingLine, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as truncateChatTitle } from "../html-CgbJw3fM.js";
+import { A as openingFence, B as stripCodeFence, D as BLOCK_KINDS, E as parseJson, F as threadTitleEvent, H as truncateChatTitle, I as CHAT_TITLE_MAX_LENGTH, L as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as withoutBlocks, O as closingLine, R as fallbackChatTitle, V as toChatTitleMessages, c as validateViewComponent, d as parseControlsBlock, f as validateControls, h as parseQuestionBlock, i as parseProposedPlan, j as utf8Length, k as fenceInfo, n as parseHtmlBlock, s as parseViewBlock, v as definedProps, w as isRecord, y as hasOwn, z as normalizeChatTitle } from "../html-BDQrh1GO.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -201,6 +201,110 @@ function createTaskCallTracker(emit) {
 	};
 }
 //#endregion
+//#region src/server/registered-blocks.ts
+/**
+* Block kinds a host registers on the bridge beside the built-in ones: how a registration is checked, and how a completed message's registered blocks are found. The streamer (text-stream.ts) reads the same table one line at a time with the same opening, closing and byte-cap rules, so the live stream and the completed message agree on where each block starts and ends and on whether it fits.
+*
+* Unlike a built-in kind, a registered kind is lifted at every occurrence, and prose resumes after each one closes. Its body is opaque text, like an agent-html page: only a line holding just ``` closes it.
+*/
+/** What a fence's info string can hold and still name one block: no whitespace and no backtick. */
+const FENCE_NAME = /^[^\s`]+$/;
+/** The table for a bridge's options. Throws on a registration no fence could name, a name a built-in kind already has, a name given twice, or a cap that isn't a positive whole number of bytes. With `builtinHtml` false, agent-html is not built in, so it can be registered. */
+function blockTable(blocks = [], builtinHtml = true) {
+	const builtin = /* @__PURE__ */ new Map();
+	for (const kind of Object.values(BLOCK_KINDS)) if (builtinHtml || kind.name !== BLOCK_KINDS.html.name) builtin.set(kind.name, kind);
+	const registered = /* @__PURE__ */ new Map();
+	for (const { name, maxBytes } of blocks) {
+		if (typeof name !== "string" || !FENCE_NAME.test(name)) throw new TypeError(`Block kind name ${JSON.stringify(name)} can't be a fence's info string.`);
+		if (builtin.has(name)) {
+			const hint = name === BLOCK_KINDS.html.name ? " Pass builtinHtml: false to register it." : "";
+			throw new Error(`Block kind ${name} is built in.${hint}`);
+		}
+		if (registered.has(name)) throw new Error(`Block kind ${name} is registered twice.`);
+		if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError(`Block kind ${name} needs maxBytes to be a positive whole number, not ${maxBytes}.`);
+		registered.set(name, {
+			name,
+			maxBytes
+		});
+	}
+	return {
+		builtin,
+		registered
+	};
+}
+/** The first line from `from` on that closes a block, by {@link closingLine}; null when none does. */
+function findClosing(raw, from, json) {
+	for (let lineStart = from;;) {
+		const newline = raw.indexOf("\n", lineStart);
+		const lineEnd = newline === -1 ? raw.length : newline;
+		const close = closingLine(raw.slice(lineStart, lineEnd).replace(/\r$/, ""), json);
+		if (close) return {
+			lineStart,
+			end: lineStart + close.end,
+			next: newline === -1 ? raw.length : newline + 1
+		};
+		if (newline === -1) return null;
+		lineStart = newline + 1;
+	}
+}
+/** Finds every registered block in a completed message, reading it one line at a time as the streamer does. An opening fence must end its line. A built-in block's body belongs to that block, so a registered fence inside one stays where it is. Blocks that complete, and blocks over their kind's cap, are cut out of the text; a block still open at the end of the message, or with a blank body, stays in it. */
+function liftRegisteredBlocks(raw, table) {
+	if (table.registered.size === 0) return {
+		text: raw,
+		blocks: []
+	};
+	const blocks = [];
+	const cuts = [];
+	for (let lineStart = 0; lineStart < raw.length;) {
+		const newline = raw.indexOf("\n", lineStart);
+		if (newline === -1) break;
+		const fence = openingFence(raw.slice(lineStart, newline));
+		const bodyStart = newline + 1;
+		const registered = fence && table.registered.get(fence.info);
+		if (!registered) {
+			const builtin = fence && table.builtin.get(fence.info);
+			if (builtin) {
+				const closing = findClosing(raw, bodyStart, builtin.json);
+				if (!closing) break;
+				lineStart = closing.next;
+			} else lineStart = bodyStart;
+			continue;
+		}
+		const closing = findClosing(raw, bodyStart, false);
+		const body = (closing ? raw.slice(bodyStart, closing.lineStart) : raw.slice(bodyStart)).replace(/\r?\n$/, "").replace(/\r\n/g, "\n");
+		const span = {
+			index: lineStart + fence.indent,
+			end: closing ? closing.end : raw.length
+		};
+		if (utf8Length(body) > registered.maxBytes) {
+			blocks.push({
+				name: registered.name,
+				outcome: { type: "too_large" }
+			});
+			cuts.push(span);
+		} else if (!closing || body.trim() === "") blocks.push({
+			name: registered.name,
+			outcome: { type: "text" }
+		});
+		else {
+			blocks.push({
+				name: registered.name,
+				outcome: {
+					type: "block",
+					content: body
+				}
+			});
+			cuts.push(span);
+		}
+		if (!closing) break;
+		lineStart = closing.next;
+	}
+	return {
+		text: cuts.length > 0 ? withoutBlocks(raw, cuts) : raw,
+		blocks
+	};
+}
+//#endregion
 //#region src/server/text-stream.ts
 /**
 * Fence-aware chunking for streamed assistant prose.
@@ -217,6 +321,8 @@ function createTaskCallTracker(emit) {
 * lines verbatim. A `hide` block (question, controls) stays fully suppressed:
 * it renders as one card, so partial delivery has nothing to hydrate.
 *
+* A block of a kind the host registered (see registered-blocks.ts) surfaces its lines verbatim, as html does, until they pass the kind's byte cap. Prose resumes after it closes, so a message can hold several.
+*
 * The remaining job is not splitting a fence: a fragment can end mid-marker,
 * and ```` ``` ```` on its own tells us nothing until the info string that
 * follows it arrives. Those bytes are withheld until they can be classified.
@@ -232,15 +338,14 @@ function createTaskCallTracker(emit) {
 * matched against one LF-terminated line at a time, so only an LF starts a
 * line (a lone CR or U+2028 doesn't, there either). */
 const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
-/** Info strings whose block the completed message renders as a card. */
-const KIND_BY_NAME = new Map(Object.values(BLOCK_KINDS).map((kind) => [kind.name, kind]));
-function createTextDeltaStream() {
-	/** What the stream is reading: prose, the lines of a view or html block, or
-	* nothing more (a question or controls block, or a view or html block that
-	* has closed: the rest of the message is suppressed). */
+/** `table` says which fences open blocks; by default the built-in kinds alone. */
+function createTextDeltaStream(table = blockTable()) {
+	/** What the stream is reading: prose, the lines of a view, html or registered block, or nothing more (a question or controls block, or a view or html block that has closed: the rest of the message is suppressed). */
 	let mode = "prose";
-	/** The kind of the block that left "prose" mode, once one has. */
+	/** The kind of the built-in block that left "prose" mode, once one has. */
 	let openKind;
+	/** The registered block being read, in "block" mode. */
+	let openBlock;
 	/** Where the message's first plan block stands, the only one a completed
 	* message lifts. A closing tag after its opening tag closes it for good. */
 	let plan = "before";
@@ -296,11 +401,50 @@ function createTextDeltaStream() {
 		if (tag[1] === "") plan = "open";
 		else if (plan === "open") plan = "closed";
 	};
+	/** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and a line that would take the body past its cap cuts the block off. The body is its lines joined by "\n", as the completed parser measures it. */
+	const readBlockLine = (block, content, out) => {
+		if (closingLine(content, false)) {
+			mode = "prose";
+			openBlock = void 0;
+			return;
+		}
+		if (block.tooLarge) return;
+		const bytes = block.bytes + (block.lines > 0 ? 1 : 0) + utf8Length(content);
+		if (bytes > block.kind.maxBytes) {
+			block.tooLarge = true;
+			out.blocks.push({ type: "too_large" });
+			return;
+		}
+		block.bytes = bytes;
+		block.lines += 1;
+		const last = out.blocks.at(-1);
+		if (last?.type === "lines") last.text += `${content}\n`;
+		else out.blocks.push({
+			type: "lines",
+			text: `${content}\n`
+		});
+	};
 	/** Handles one completed line, given without its "\n". */
 	const completeLine = (text, out) => {
 		if (mode === "prose") {
 			if (head === "```" && plan !== "open") {
-				const kind = KIND_BY_NAME.get(fenceInfo(text.slice(indent + 3)));
+				const name = fenceInfo(text.slice(indent + 3));
+				const registered = table.registered.get(name);
+				if (registered) {
+					openBlock = {
+						kind: registered,
+						bytes: 0,
+						lines: 0,
+						tooLarge: false
+					};
+					mode = "block";
+					out.blocks.push({
+						type: "open",
+						name
+					});
+					return;
+				}
+				const kind = table.builtin.get(name);
 				if (kind) {
 					openKind = kind;
 					mode = kind.stream === "hide" ? "done" : kind.stream;
@@ -312,6 +456,10 @@ function createTextDeltaStream() {
 			return;
 		}
 		const content = text.replace(/\r$/, "");
+		if (openBlock) {
+			readBlockLine(openBlock, content, out);
+			return;
+		}
 		const close = closingLine(content, openKind?.json ?? false);
 		if (close) {
 			if (close.bodyTail.trim()) out.viewLines.push(close.bodyTail.trim());
@@ -324,7 +472,8 @@ function createTextDeltaStream() {
 			const out = {
 				prose: [],
 				viewLines: [],
-				htmlLines: []
+				htmlLines: [],
+				blocks: []
 			};
 			let at = 0;
 			while (mode !== "done") {
@@ -349,12 +498,14 @@ function createTextDeltaStream() {
 			return {
 				text: out.prose.join(""),
 				viewLines: out.viewLines,
-				htmlLines: out.htmlLines
+				htmlLines: out.htmlLines,
+				blocks: out.blocks
 			};
 		},
 		reset() {
 			mode = "prose";
 			openKind = void 0;
+			openBlock = void 0;
 			plan = "before";
 			resetLine();
 		}
@@ -371,12 +522,16 @@ function createTextDeltaStream() {
 * first: its body is markdown that may contain any of the fenced blocks, and
 * those belong to the plan, not the turn.
 */
-function assistantMessageEvents(text, controlsValidator) {
+function assistantMessageEvents(text, controlsValidator, table, settleBlocks) {
 	const parsedPlan = parseProposedPlan(text);
-	const parsedQuestion = parseQuestionBlock(parsedPlan.text);
+	const registered = liftRegisteredBlocks(parsedPlan.text, table);
+	const parsedQuestion = parseQuestionBlock(registered.text);
 	const parsedControls = parseControlsBlock(parsedQuestion.text, controlsValidator);
 	const parsedView = parseViewBlock(parsedControls.text);
-	const parsedHtml = parseHtmlBlock(parsedView.text);
+	const parsedHtml = table.builtin.has(BLOCK_KINDS.html.name) ? parseHtmlBlock(parsedView.text) : {
+		text: parsedView.text,
+		html: null
+	};
 	const events = [];
 	if (!parsedControls.controls && parsedHtml.text) events.push({
 		type: "assistant_text",
@@ -394,6 +549,7 @@ function assistantMessageEvents(text, controlsValidator) {
 		type: "html",
 		content: parsedHtml.html
 	});
+	events.push(...settleBlocks(registered.blocks));
 	if (parsedQuestion.question) events.push({
 		type: "question",
 		...parsedQuestion.question
@@ -418,7 +574,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 16
+			protocolVersion: 17
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -428,10 +584,61 @@ function createChatEventBridge(emit, options = {}) {
 	};
 	if (options.presetSessionId) announceSession(options.presetSessionId);
 	const controlsValidator = options.controlsValidator ?? validateControls;
-	const textStream = createTextDeltaStream();
+	const table = blockTable(options.blocks, options.builtinHtml ?? true);
+	const textStream = createTextDeltaStream(table);
 	let messageIndex = 0;
+	let blockCount = 0;
+	const nextBlockId = () => {
+		blockCount += 1;
+		return `block-${blockCount}`;
+	};
+	let streamedBlocks = [];
+	/** The events that end the message's registered blocks. The completed message's blocks match the streamed ones in order while their names agree; a block the stream already cut off for its size needs nothing more. A block the stream never opened gets a `block_start` before its `block` or `block_error`, and nothing when it stays text. A streamed block the completed message doesn't hold ends as text. */
+	const settleBlocks = (lifted) => {
+		const events = [];
+		let next = 0;
+		for (const { name, outcome } of lifted) {
+			const streamed = streamedBlocks[next]?.name === name ? streamedBlocks[next] : void 0;
+			next = streamed ? next + 1 : streamedBlocks.length;
+			if (streamed?.ended && outcome.type === "too_large") continue;
+			let id = streamed && !streamed.ended ? streamed.id : void 0;
+			if (streamed) streamed.ended = true;
+			if (id === void 0) {
+				if (outcome.type === "text") continue;
+				id = nextBlockId();
+				events.push({
+					type: "block_start",
+					id,
+					name,
+					index: messageIndex
+				});
+			}
+			if (outcome.type === "block") events.push({
+				type: "block",
+				id,
+				name,
+				content: outcome.content
+			});
+			else if (outcome.type === "too_large") events.push({
+				type: "block_error",
+				id,
+				reason: "too_large"
+			});
+			else events.push({
+				type: "block_end",
+				id,
+				as: "text"
+			});
+		}
+		for (const streamed of streamedBlocks) if (!streamed.ended) events.push({
+			type: "block_end",
+			id: streamed.id,
+			as: "text"
+		});
+		return events;
+	};
 	const onAssistantTextDelta = (chunk) => {
-		const { text, viewLines, htmlLines } = textStream.push(chunk);
+		const { text, viewLines, htmlLines, blocks } = textStream.push(chunk);
 		if (text) emit({
 			type: "assistant_text_delta",
 			index: messageIndex,
@@ -451,9 +658,42 @@ function createChatEventBridge(emit, options = {}) {
 				component
 			});
 		}
+		for (const part of blocks) {
+			if (part.type === "open") {
+				const block = {
+					id: nextBlockId(),
+					name: part.name,
+					ended: false
+				};
+				streamedBlocks.push(block);
+				emit({
+					type: "block_start",
+					id: block.id,
+					name: block.name,
+					index: messageIndex
+				});
+				continue;
+			}
+			const block = streamedBlocks.at(-1);
+			if (!block) continue;
+			if (part.type === "lines") emit({
+				type: "block_delta",
+				id: block.id,
+				delta: part.text
+			});
+			else {
+				block.ended = true;
+				emit({
+					type: "block_error",
+					id: block.id,
+					reason: "too_large"
+				});
+			}
+		}
 	};
 	const onAssistantText = (text) => {
-		for (const ev of assistantMessageEvents(text, controlsValidator)) emit(ev);
+		for (const ev of assistantMessageEvents(text, controlsValidator, table, settleBlocks)) emit(ev);
+		streamedBlocks = [];
 		textStream.reset();
 		messageIndex += 1;
 	};
@@ -582,16 +822,15 @@ function createChatEventBridge(emit, options = {}) {
 //#endregion
 //#region src/server/task-store.ts
 const DEFAULT_COMPLETE_TTL_MS = 5 * 6e4;
-/** The events an in-flight assistant message resolves into. Once one is
-* buffered, every fragment held so far describes content the transcript now
-* owns. */
+/** The events an in-flight assistant message resolves into. Once one is buffered, every message fragment held so far describes content the transcript now owns. */
 const COMPLETES_MESSAGE = /* @__PURE__ */ new Set([
 	"assistant_text",
 	"question",
 	"controls",
 	"plan",
 	"view",
-	"html"
+	"html",
+	"block"
 ]);
 /** Iterates a snapshot so a subscriber unsubscribing mid-notification doesn't
 * cause its peers to be skipped, and a broken one can't block the rest. */
@@ -613,8 +852,7 @@ function scratchFor(entry, index) {
 	}
 	return scratch;
 }
-/** Keeps `ev` for replay: a fragment in its message's scratch, anything else
-* in the buffer. */
+/** Keeps `ev` for replay: a fragment in its message's or its block's scratch, anything else in the buffer. */
 function keep(entry, ev) {
 	switch (ev.type) {
 		case "assistant_text_delta":
@@ -626,13 +864,29 @@ function keep(entry, ev) {
 		case "html_delta":
 			scratchFor(entry, ev.index).html += ev.delta;
 			return;
-		default:
-			if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
-			entry.task.events.push(ev);
+		case "block_delta": {
+			const block = entry.blocks.get(ev.id);
+			if (block) block.content += ev.delta;
+			return;
+		}
+		case "block_start":
+			entry.blocks.set(ev.id, {
+				index: ev.index,
+				content: ""
+			});
+			break;
+		case "block":
+		case "block_error":
+		case "block_end":
+			entry.blocks.delete(ev.id);
+			break;
 	}
+	if (COMPLETES_MESSAGE.has(ev.type)) entry.scratch.clear();
+	entry.task.events.push(ev);
 }
 /** One message's scratch as the events that rebuild it. */
 function scratchEvents(index, scratch) {
+	if (!scratch) return [];
 	const events = [];
 	if (scratch.text) events.push({
 		type: "assistant_text_delta",
@@ -644,6 +898,16 @@ function scratchEvents(index, scratch) {
 		type: "html_delta",
 		index,
 		delta: scratch.html
+	});
+	return events;
+}
+/** The open blocks of message `index` as the deltas that rebuild them. */
+function blockEvents(blocks, index) {
+	const events = [];
+	for (const [id, block] of blocks) if (block.index === index && block.content) events.push({
+		type: "block_delta",
+		id,
+		delta: block.content
 	});
 	return events;
 }
@@ -679,6 +943,7 @@ function createTaskStore(options = {}) {
 					abort: new AbortController()
 				},
 				scratch: /* @__PURE__ */ new Map(),
+				blocks: /* @__PURE__ */ new Map(),
 				subscribers: /* @__PURE__ */ new Set()
 			};
 			entries.set(id, entry);
@@ -693,7 +958,9 @@ function createTaskStore(options = {}) {
 		replay(task) {
 			const entry = entryOf(task);
 			if (!entry) return [...task.events];
-			const pending = [...entry.scratch.entries()].sort(([a], [b]) => a - b).flatMap(([index, scratch]) => scratchEvents(index, scratch));
+			const indexes = new Set(entry.scratch.keys());
+			for (const block of entry.blocks.values()) indexes.add(block.index);
+			const pending = [...indexes].sort((a, b) => a - b).flatMap((index) => [...scratchEvents(index, entry.scratch.get(index)), ...blockEvents(entry.blocks, index)]);
 			return [...entry.task.events, ...pending];
 		},
 		subscribe(task, listener) {
@@ -709,6 +976,7 @@ function createTaskStore(options = {}) {
 			if (!entry) return;
 			entry.task.done = true;
 			entry.scratch.clear();
+			entry.blocks.clear();
 			const timer = setTimeout(() => {
 				entries.delete(task.id);
 			}, completeOptions.ttlMs ?? defaultTtl);

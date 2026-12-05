@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatEventOf, ChatStreamEvent } from "../src/index";
-import { createTaskStore } from "../src/server/index";
+import { createChatEventBridge, createTaskStore } from "../src/server/index";
 
 const textEvent = (text: string): ChatStreamEvent => ({
   type: "assistant_text",
@@ -229,6 +229,181 @@ describe("createTaskStore", () => {
       store.complete(replacement);
       store.push(replacement, deltaEvent(0, "late"));
       expect(store.replay(replacement)).toEqual([]);
+    });
+  });
+
+  describe("registered blocks", () => {
+    const start = (id: string, index = 0): ChatStreamEvent => ({ type: "block_start", id, name: "agent-chart", index });
+    const delta = (id: string, chunk: string): ChatStreamEvent => ({ type: "block_delta", id, delta: chunk });
+
+    it("buffers each block's start and coalesces its deltas by id", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, start("block-1"));
+      store.push(task, delta("block-1", "a\n"));
+      store.push(task, start("block-2"));
+      store.push(task, delta("block-2", "x\n"));
+      store.push(task, delta("block-1", "b\n"));
+      expect(task.events).toEqual([start("block-1"), start("block-2")]);
+      expect(store.replay(task)).toEqual([
+        start("block-1"),
+        start("block-2"),
+        delta("block-1", "a\nb\n"),
+        delta("block-2", "x\n"),
+      ]);
+    });
+
+    it("replays a block's deltas after the rest of its message's fragments", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, deltaEvent(0, "Intro\n"));
+      store.push(task, start("block-1"));
+      store.push(task, delta("block-1", "a\n"));
+      store.push(task, deltaEvent(0, "more"));
+      expect(store.replay(task)).toEqual([start("block-1"), deltaEvent(0, "Intro\nmore"), delta("block-1", "a\n")]);
+    });
+
+    for (const ending of [
+      { type: "block_error", id: "block-1", reason: "too_large" },
+      { type: "block_end", id: "block-1", as: "text" },
+    ] as const) {
+      it(`drops only that block's scratch on ${ending.type}`, () => {
+        const store = createTaskStore();
+        const task = store.create("t1");
+        store.push(task, deltaEvent(0, "Intro"));
+        store.push(task, start("block-1"));
+        store.push(task, delta("block-1", "a\n"));
+        store.push(task, start("block-2"));
+        store.push(task, delta("block-2", "x\n"));
+        store.push(task, ending);
+        expect(store.replay(task)).toEqual([
+          start("block-1"),
+          start("block-2"),
+          ending,
+          deltaEvent(0, "Intro"),
+          delta("block-2", "x\n"),
+        ]);
+      });
+    }
+
+    it("drops every fragment of the message once a completed block is buffered", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, deltaEvent(0, "\n\n"));
+      store.push(task, start("block-1"));
+      store.push(task, delta("block-1", "a\n"));
+      const block: ChatStreamEvent = { type: "block", id: "block-1", name: "agent-chart", content: "a" };
+      store.push(task, block);
+      expect(store.replay(task)).toEqual([start("block-1"), block]);
+    });
+
+    it("keeps no deltas for a block it never saw start", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      const seen: ChatStreamEvent[] = [];
+      store.subscribe(task, (ev) => seen.push(ev));
+      store.push(task, delta("block-9", "a\n"));
+      expect(seen).toEqual([delta("block-9", "a\n")]);
+      expect(store.replay(task)).toEqual([]);
+    });
+
+    it("drops open blocks' deltas on completion", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, start("block-1"));
+      store.push(task, delta("block-1", "a\n"));
+      store.complete(task);
+      expect(store.replay(task)).toEqual([start("block-1")]);
+    });
+  });
+
+  describe("a reattaching client rebuilds what a connected one has", () => {
+    /** What a client holds after applying `events`: the transcript so far, each message's prose and page scratch, and each open block. */
+    function clientState(events: readonly ChatStreamEvent[]) {
+      const transcript: unknown[] = [];
+      const text = new Map<number, string>();
+      const html = new Map<number, string>();
+      const names = new Map<string, string>();
+      const open = new Map<string, { name: string; index: number; content: string }>();
+      for (const ev of events) {
+        switch (ev.type) {
+          case "assistant_text_delta":
+            text.set(ev.index, (text.get(ev.index) ?? "") + ev.delta);
+            break;
+          case "html_delta":
+            html.set(ev.index, (html.get(ev.index) ?? "") + ev.delta);
+            break;
+          case "block_start":
+            names.set(ev.id, ev.name);
+            open.set(ev.id, { name: ev.name, index: ev.index, content: "" });
+            break;
+          case "block_delta": {
+            const block = open.get(ev.id);
+            if (block) block.content += ev.delta;
+            break;
+          }
+          case "block_error":
+            open.delete(ev.id);
+            transcript.push({ error: ev.reason, name: names.get(ev.id) });
+            break;
+          case "block_end":
+            open.delete(ev.id);
+            break;
+          default:
+            // The turn is over: every fragment and open block goes.
+            if (ev.type === "done" || ev.type === "error" || ev.type === "aborted") {
+              text.clear();
+              html.clear();
+              open.clear();
+            }
+            if (["assistant_text", "plan", "view", "html", "question", "controls", "block"].includes(ev.type)) {
+              text.clear();
+              html.clear();
+              if (ev.type === "block") open.delete(ev.id);
+            }
+            transcript.push(ev);
+        }
+      }
+      return { transcript, text, html, open };
+    }
+
+    const MESSAGES = [
+      "Intro\n```agent-chart\na,1\nb,2\n```\nBetween.\n```agent-chart\nc,3\n```\nAfter.",
+      `Too big:\n\`\`\`agent-chart\n${"x\n".repeat(60)}\`\`\`\nThen a note:\n\`\`\`agent-note\nkept\n\`\`\``,
+      "Page:\n```agent-html\n<p>a</p>\n<p>b</p>\n```",
+      "Left open:\n```agent-note\none\ntwo",
+    ];
+
+    it("at every point in a turn's stream", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      const live: ChatStreamEvent[] = [];
+      store.subscribe(task, (ev) => live.push(ev));
+      const bridge = createChatEventBridge((ev) => store.push(task, ev), {
+        blocks: [
+          { name: "agent-chart", maxBytes: 64 },
+          { name: "agent-note", maxBytes: 1_000 },
+        ],
+      });
+      let checks = 0;
+      for (const message of MESSAGES) {
+        for (let at = 0; at < message.length; at += 3) {
+          bridge.callbacks.onAssistantTextDelta(message.slice(at, at + 3));
+          expect(clientState(store.replay(task)), `${JSON.stringify(message)} at ${at}`).toEqual(clientState(live));
+          checks += 1;
+        }
+        bridge.callbacks.onAssistantText(message);
+        expect(clientState(store.replay(task))).toEqual(clientState(live));
+        bridge.callbacks.onToolUse({ name: "Read", input: { file_path: "a.ts" } });
+        expect(clientState(store.replay(task))).toEqual(clientState(live));
+      }
+      bridge.finish({ exitCode: 0 });
+      store.complete(task);
+      expect(clientState(store.replay(task))).toEqual(clientState(live));
+      expect(checks).toBeGreaterThan(50);
+      // The turn did open blocks, cut one off and leave one as text.
+      expect(live.some((ev) => ev.type === "block_error")).toBe(true);
+      expect(live.some((ev) => ev.type === "block_end")).toBe(true);
     });
   });
 

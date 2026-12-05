@@ -13,6 +13,8 @@
  * lines verbatim. A `hide` block (question, controls) stays fully suppressed:
  * it renders as one card, so partial delivery has nothing to hydrate.
  *
+ * A block of a kind the host registered (see registered-blocks.ts) surfaces its lines verbatim, as html does, until they pass the kind's byte cap. Prose resumes after it closes, so a message can hold several.
+ *
  * The remaining job is not splitting a fence: a fragment can end mid-marker,
  * and ```` ``` ```` on its own tells us nothing until the info string that
  * follows it arrives. Those bytes are withheld until they can be classified.
@@ -25,17 +27,22 @@
  * so each push costs its own length, not the length of the message so far.
  */
 
-import { BLOCK_KINDS, closingLine, FENCE, fenceInfo, type BlockKind } from "../block";
+import { closingLine, FENCE, fenceInfo, utf8Length, type BlockKind } from "../block";
+import { blockTable, type BlockTable, type RegisteredBlockKind } from "./registered-blocks";
 
 /** A plan tag alone on its line, by the line rules of plan.ts's block match:
  * matched against one LF-terminated line at a time, so only an LF starts a
  * line (a lone CR or U+2028 doesn't, there either). */
 const PLAN_TAG_LINE = /^[^\S\r\n]*<(\/?)proposed_plan>[^\S\r\n]*\r?$/;
 
-/** Info strings whose block the completed message renders as a card. */
-const KIND_BY_NAME: ReadonlyMap<string, BlockKind> = new Map(
-  Object.values(BLOCK_KINDS).map((kind) => [kind.name, kind]),
-);
+/** What happened to registered blocks during one push, in order. */
+export type StreamedBlockPart =
+  /** A block of kind `name` opened. */
+  | { type: "open"; name: string }
+  /** Completed lines of the open block, newline-terminated and verbatim. */
+  | { type: "lines"; text: string }
+  /** The open block's body passed its kind's cap. None of its lines follow. */
+  | { type: "too_large" };
 
 export interface TextStreamResult {
   /** The portion of the pushed text safe to emit as prose ("" when all of it
@@ -48,6 +55,8 @@ export interface TextStreamResult {
    * verbatim — indentation and blank lines are content there. Empty outside
    * html blocks; the closing fence is never included. */
   htmlLines: string[];
+  /** Registered blocks opening, streaming lines, and passing their cap. The closing fence is never included. */
+  blocks: StreamedBlockPart[];
 }
 
 export interface TextDeltaStream {
@@ -61,15 +70,25 @@ interface Collected {
   prose: string[];
   viewLines: string[];
   htmlLines: string[];
+  blocks: StreamedBlockPart[];
 }
 
-export function createTextDeltaStream(): TextDeltaStream {
-  /** What the stream is reading: prose, the lines of a view or html block, or
-   * nothing more (a question or controls block, or a view or html block that
-   * has closed: the rest of the message is suppressed). */
-  let mode: "prose" | "view" | "html" | "done" = "prose";
-  /** The kind of the block that left "prose" mode, once one has. */
+/** The registered block being read: how many bytes and lines of its body have streamed, and whether it has passed its cap. */
+interface OpenBlock {
+  kind: RegisteredBlockKind;
+  bytes: number;
+  lines: number;
+  tooLarge: boolean;
+}
+
+/** `table` says which fences open blocks; by default the built-in kinds alone. */
+export function createTextDeltaStream(table: BlockTable = blockTable()): TextDeltaStream {
+  /** What the stream is reading: prose, the lines of a view, html or registered block, or nothing more (a question or controls block, or a view or html block that has closed: the rest of the message is suppressed). */
+  let mode: "prose" | "view" | "html" | "block" | "done" = "prose";
+  /** The kind of the built-in block that left "prose" mode, once one has. */
   let openKind: BlockKind | undefined;
+  /** The registered block being read, in "block" mode. */
+  let openBlock: OpenBlock | undefined;
   /** Where the message's first plan block stands, the only one a completed
    * message lifts. A closing tag after its opening tag closes it for good. */
   let plan: "before" | "open" | "closed" = "before";
@@ -130,12 +149,41 @@ export function createTextDeltaStream(): TextDeltaStream {
     else if (plan === "open") plan = "closed";
   };
 
+  /** Handles one line of the open registered block, its "\r" stripped: the closing line goes back to prose, and a line that would take the body past its cap cuts the block off. The body is its lines joined by "\n", as the completed parser measures it. */
+  const readBlockLine = (block: OpenBlock, content: string, out: Collected): void => {
+    if (closingLine(content, false)) {
+      mode = "prose";
+      openBlock = undefined;
+      return;
+    }
+    if (block.tooLarge) return;
+    const bytes = block.bytes + (block.lines > 0 ? 1 : 0) + utf8Length(content);
+    if (bytes > block.kind.maxBytes) {
+      block.tooLarge = true;
+      out.blocks.push({ type: "too_large" });
+      return;
+    }
+    block.bytes = bytes;
+    block.lines += 1;
+    const last = out.blocks.at(-1);
+    if (last?.type === "lines") last.text += `${content}\n`;
+    else out.blocks.push({ type: "lines", text: `${content}\n` });
+  };
+
   /** Handles one completed line, given without its "\n". */
   const completeLine = (text: string, out: Collected): void => {
     if (mode === "prose") {
       if (head === FENCE && plan !== "open") {
         // The fence line was withheld whole; its info string says what opens.
-        const kind = KIND_BY_NAME.get(fenceInfo(text.slice(indent + FENCE.length)));
+        const name = fenceInfo(text.slice(indent + FENCE.length));
+        const registered = table.registered.get(name);
+        if (registered) {
+          openBlock = { kind: registered, bytes: 0, lines: 0, tooLarge: false };
+          mode = "block";
+          out.blocks.push({ type: "open", name });
+          return;
+        }
+        const kind = table.builtin.get(name);
         if (kind) {
           openKind = kind;
           mode = kind.stream === "hide" ? "done" : kind.stream;
@@ -148,6 +196,10 @@ export function createTextDeltaStream(): TextDeltaStream {
       return;
     }
     const content = text.replace(/\r$/, "");
+    if (openBlock) {
+      readBlockLine(openBlock, content, out);
+      return;
+    }
     // The completed parser's closing rule: a bare ``` line closes either block
     // (a content line like ```js opens a nested fence instead), and a JSON
     // block also closes at a record that ends in ```.
@@ -167,7 +219,7 @@ export function createTextDeltaStream(): TextDeltaStream {
 
   return {
     push(chunk) {
-      const out: Collected = { prose: [], viewLines: [], htmlLines: [] };
+      const out: Collected = { prose: [], viewLines: [], htmlLines: [], blocks: [] };
       let at = 0;
       while (mode !== "done") {
         const newline = chunk.indexOf("\n", at);
@@ -189,12 +241,13 @@ export function createTextDeltaStream(): TextDeltaStream {
         out.prose.push(unemitted.join(""));
         unemitted = [];
       }
-      return { text: out.prose.join(""), viewLines: out.viewLines, htmlLines: out.htmlLines };
+      return { text: out.prose.join(""), viewLines: out.viewLines, htmlLines: out.htmlLines, blocks: out.blocks };
     },
 
     reset() {
       mode = "prose";
       openKind = undefined;
+      openBlock = undefined;
       plan = "before";
       resetLine();
     },

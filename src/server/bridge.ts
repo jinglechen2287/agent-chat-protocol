@@ -1,8 +1,5 @@
 /**
- * The runner→events bridge: adapts agent-cli-runner callbacks into the
- * typed {@link ChatStreamEvent} stream, lifting the generative-UI blocks
- * (plan, question, controls, view, html) out of each message on the way
- * through.
+ * The runner→events bridge: adapts agent-cli-runner callbacks into the typed {@link ChatStreamEvent} stream, lifting the generative-UI blocks (plan, question, controls, view, html, and the kinds the host registers) out of each message on the way through.
  *
  * Usage:
  *
@@ -38,10 +35,18 @@ import {
 } from "../controls";
 import { parseViewBlock, validateViewComponent } from "../view";
 import { parseHtmlBlock } from "../html";
+import { BLOCK_KINDS } from "../block";
 import { definedProps, parseJson } from "../guards";
 import { toolCallDetails } from "./tool-details";
 import { createTaskCallTracker } from "./task-tracking";
 import { createTextDeltaStream } from "./text-stream";
+import {
+  blockTable,
+  liftRegisteredBlocks,
+  type BlockTable,
+  type LiftedBlock,
+  type RegisteredBlockKind,
+} from "./registered-blocks";
 
 export interface ChatEventBridgeOptions {
   /**
@@ -65,6 +70,10 @@ export interface ChatEventBridgeOptions {
    * assistant text as prose, exactly like a malformed block.
    */
   controlsValidator?: (value: unknown) => ControlsSpec | null;
+  /** Block kinds the host adds beside the built-in ones, each a fence name and a byte cap. Every occurrence streams as `block_start` and `block_delta` under its own id and ends as `block`, `block_error` or `block_end`. A fence no kind names stays assistant text. Throws on a name a built-in kind has, a name given twice, a name no fence can carry, or a cap that isn't a positive whole number of bytes. */
+  blocks?: readonly RegisteredBlockKind[];
+  /** Whether ```` ```agent-html ```` is the built-in page block, emitted as `html` and `html_delta`. Default true. With false, agent-html is a fence like any other: register it in `blocks` to stream it as a block, or leave it out to keep it as text. */
+  builtinHtml?: boolean;
 }
 
 export interface ChatEventBridge {
@@ -89,12 +98,18 @@ export interface ChatEventBridge {
 function assistantMessageEvents(
   text: string,
   controlsValidator: (value: unknown) => ControlsSpec | null,
+  table: BlockTable,
+  settleBlocks: (blocks: LiftedBlock[]) => ChatStreamEvent[],
 ): ChatStreamEvent[] {
   const parsedPlan = parseProposedPlan(text);
-  const parsedQuestion = parseQuestionBlock(parsedPlan.text);
+  // Registered blocks come out before the built-in ones are looked for, so a built-in fence inside a registered block's body stays in that body.
+  const registered = liftRegisteredBlocks(parsedPlan.text, table);
+  const parsedQuestion = parseQuestionBlock(registered.text);
   const parsedControls = parseControlsBlock(parsedQuestion.text, controlsValidator);
   const parsedView = parseViewBlock(parsedControls.text);
-  const parsedHtml = parseHtmlBlock(parsedView.text);
+  const parsedHtml = table.builtin.has(BLOCK_KINDS.html.name)
+    ? parseHtmlBlock(parsedView.text)
+    : { text: parsedView.text, html: null };
   const events: ChatStreamEvent[] = [];
   if (!parsedControls.controls && parsedHtml.text) {
     events.push({ type: "assistant_text", text: parsedHtml.text });
@@ -102,6 +117,7 @@ function assistantMessageEvents(
   if (parsedPlan.plan) events.push({ type: "plan", ...parsedPlan.plan });
   if (parsedView.view) events.push({ type: "view", spec: parsedView.view });
   if (parsedHtml.html) events.push({ type: "html", content: parsedHtml.html });
+  events.push(...settleBlocks(registered.blocks));
   if (parsedQuestion.question) events.push({ type: "question", ...parsedQuestion.question });
   if (parsedControls.controls) events.push({ type: "controls", spec: parsedControls.controls });
   return events;
@@ -142,15 +158,49 @@ export function createChatEventBridge(
   if (options.presetSessionId) announceSession(options.presetSessionId);
 
   const controlsValidator = options.controlsValidator ?? validateControls;
+  const table = blockTable(options.blocks, options.builtinHtml ?? true);
 
   // Fragments carry the index of the message they will become, so a client can
   // keep per-message scratch buffers and discard each one when its completed
   // `assistant_text` lands.
-  const textStream = createTextDeltaStream();
+  const textStream = createTextDeltaStream(table);
   let messageIndex = 0;
 
+  // Registered blocks. Each occurrence gets an id unique within the turn; the ones the stream opened in the message being written wait here for the completed message to say how they end. `ended` once one has had its last event, which the stream gives a block that passes its cap.
+  let blockCount = 0;
+  const nextBlockId = (): string => {
+    blockCount += 1;
+    return `block-${blockCount}`;
+  };
+  let streamedBlocks: { id: string; name: string; ended: boolean }[] = [];
+
+  /** The events that end the message's registered blocks. The completed message's blocks match the streamed ones in order while their names agree; a block the stream already cut off for its size needs nothing more. A block the stream never opened gets a `block_start` before its `block` or `block_error`, and nothing when it stays text. A streamed block the completed message doesn't hold ends as text. */
+  const settleBlocks = (lifted: LiftedBlock[]): ChatStreamEvent[] => {
+    const events: ChatStreamEvent[] = [];
+    let next = 0;
+    for (const { name, outcome } of lifted) {
+      const streamed = streamedBlocks[next]?.name === name ? streamedBlocks[next] : undefined;
+      next = streamed ? next + 1 : streamedBlocks.length;
+      if (streamed?.ended && outcome.type === "too_large") continue;
+      let id = streamed && !streamed.ended ? streamed.id : undefined;
+      if (streamed) streamed.ended = true;
+      if (id === undefined) {
+        if (outcome.type === "text") continue;
+        id = nextBlockId();
+        events.push({ type: "block_start", id, name, index: messageIndex });
+      }
+      if (outcome.type === "block") events.push({ type: "block", id, name, content: outcome.content });
+      else if (outcome.type === "too_large") events.push({ type: "block_error", id, reason: "too_large" });
+      else events.push({ type: "block_end", id, as: "text" });
+    }
+    for (const streamed of streamedBlocks) {
+      if (!streamed.ended) events.push({ type: "block_end", id: streamed.id, as: "text" });
+    }
+    return events;
+  };
+
   const onAssistantTextDelta = (chunk: string): void => {
-    const { text, viewLines, htmlLines } = textStream.push(chunk);
+    const { text, viewLines, htmlLines, blocks } = textStream.push(chunk);
     if (text) emit({ type: "assistant_text_delta", index: messageIndex, delta: text });
     if (htmlLines.length > 0) {
       emit({ type: "html_delta", index: messageIndex, delta: htmlLines.join("") });
@@ -163,12 +213,30 @@ export function createChatEventBridge(
       const component = parsed.ok ? validateViewComponent(parsed.value) : null;
       if (component) emit({ type: "view_line", index: messageIndex, component });
     }
+    for (const part of blocks) {
+      if (part.type === "open") {
+        const block = { id: nextBlockId(), name: part.name, ended: false };
+        streamedBlocks.push(block);
+        emit({ type: "block_start", id: block.id, name: block.name, index: messageIndex });
+        continue;
+      }
+      // Lines and cut-offs belong to the block the stream opened last.
+      const block = streamedBlocks.at(-1);
+      if (!block) continue;
+      if (part.type === "lines") {
+        emit({ type: "block_delta", id: block.id, delta: part.text });
+      } else {
+        block.ended = true;
+        emit({ type: "block_error", id: block.id, reason: "too_large" });
+      }
+    }
   };
 
   const onAssistantText = (text: string): void => {
-    for (const ev of assistantMessageEvents(text, controlsValidator)) emit(ev);
+    for (const ev of assistantMessageEvents(text, controlsValidator, table, settleBlocks)) emit(ev);
     // This message is now transcript content; fragments start over for the
     // next one, whether or not this one produced an `assistant_text`.
+    streamedBlocks = [];
     textStream.reset();
     messageIndex += 1;
   };

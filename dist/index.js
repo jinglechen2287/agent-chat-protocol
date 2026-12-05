@@ -1,4 +1,4 @@
-import { A as PROTOCOL_VERSION, C as isNonEmptyString, D as BLOCK_KINDS, F as fallbackChatTitle, I as normalizeChatTitle, M as threadTitleEvent, N as CHAT_TITLE_MAX_LENGTH, P as CHAT_TITLE_RECENT_MESSAGE_LIMIT, R as toChatTitleMessages, S as isIndex, T as memberOf, _ as validateQuestionList, a as VIEW_CATALOG, b as hasText, c as validateViewComponent, d as parseControlsBlock, f as validateControls, g as validateQuestionItem, h as parseQuestionBlock, i as parseProposedPlan, j as isTerminalEvent, l as validateViewSpec, m as formatQuestionAnswers, n as parseHtmlBlock, o as VIEW_PROMPT, p as valuesEqual, r as parseHtmlFrameMessage, s as parseViewBlock, t as HTML_SEND_MAX, u as initialControlValues, v as definedProps, w as isRecord, x as isFiniteNumber, y as hasOwn, z as truncateChatTitle } from "./html-CgbJw3fM.js";
+import { C as isNonEmptyString, D as BLOCK_KINDS, F as threadTitleEvent, H as truncateChatTitle, I as CHAT_TITLE_MAX_LENGTH, L as CHAT_TITLE_RECENT_MESSAGE_LIMIT, N as PROTOCOL_VERSION, P as isTerminalEvent, R as fallbackChatTitle, S as isIndex, T as memberOf, V as toChatTitleMessages, _ as validateQuestionList, a as VIEW_CATALOG, b as hasText, c as validateViewComponent, d as parseControlsBlock, f as validateControls, g as validateQuestionItem, h as parseQuestionBlock, i as parseProposedPlan, l as validateViewSpec, m as formatQuestionAnswers, n as parseHtmlBlock, o as VIEW_PROMPT, p as valuesEqual, r as parseHtmlFrameMessage, s as parseViewBlock, t as HTML_SEND_MAX, u as initialControlValues, v as definedProps, w as isRecord, x as isFiniteNumber, y as hasOwn, z as normalizeChatTitle } from "./html-BDQrh1GO.js";
 //#region src/decode.ts
 const isProvider = memberOf({
 	claude: true,
@@ -42,6 +42,8 @@ const isCompactionTrigger = memberOf({
 	manual: true,
 	auto: true
 });
+const isBlockErrorReason = memberOf({ too_large: true });
+const isBlockEndForm = memberOf({ text: true });
 const DECODERS = {
 	session_started: ({ sessionId, protocolVersion }) => {
 		if (typeof sessionId !== "string") return null;
@@ -119,6 +121,33 @@ const DECODERS = {
 		type: "html_delta",
 		index,
 		delta
+	} : null,
+	block_start: ({ id, name, index }) => isNonEmptyString(id) && isNonEmptyString(name) && isIndex(index) ? {
+		type: "block_start",
+		id,
+		name,
+		index
+	} : null,
+	block_delta: ({ id, delta }) => isNonEmptyString(id) && typeof delta === "string" ? {
+		type: "block_delta",
+		id,
+		delta
+	} : null,
+	block: ({ id, name, content }) => isNonEmptyString(id) && isNonEmptyString(name) && typeof content === "string" ? {
+		type: "block",
+		id,
+		name,
+		content
+	} : null,
+	block_error: ({ id, reason }) => isNonEmptyString(id) && isBlockErrorReason(reason) ? {
+		type: "block_error",
+		id,
+		reason
+	} : null,
+	block_end: ({ id, as }) => isNonEmptyString(id) && isBlockEndForm(as) ? {
+		type: "block_end",
+		id,
+		as
 	} : null,
 	context_usage: ({ contextTokens, contextWindow, model }) => {
 		if (!isIndex(contextTokens)) return null;

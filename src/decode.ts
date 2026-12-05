@@ -13,6 +13,7 @@ import type {
   BackgroundAgent,
   BackgroundAgentProgress,
   BackgroundAgentStatus,
+  BlockErrorReason,
   ChatEventOf,
   ChatStreamEvent,
   CompactionPhase,
@@ -64,6 +65,8 @@ const isPendingKind = memberOf<PendingMessage["kind"]>({ steer: true, queue: tru
 const isAbortReason = memberOf<AbortReason>({ user: true, timeout: true });
 const isCompactionPhase = memberOf<CompactionPhase>({ started: true, finished: true, failed: true });
 const isCompactionTrigger = memberOf<CompactionTrigger>({ manual: true, auto: true });
+const isBlockErrorReason = memberOf<BlockErrorReason>({ too_large: true });
+const isBlockEndForm = memberOf<ChatEventOf<"block_end">["as"]>({ text: true });
 
 const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
   session_started: ({ sessionId, protocolVersion }) => {
@@ -121,6 +124,20 @@ const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
   html: ({ content }) => (typeof content === "string" ? { type: "html", content } : null),
   html_delta: ({ index, delta }) =>
     isIndex(index) && typeof delta === "string" ? { type: "html_delta", index, delta } : null,
+  block_start: ({ id, name, index }) =>
+    isNonEmptyString(id) && isNonEmptyString(name) && isIndex(index)
+      ? { type: "block_start", id, name, index }
+      : null,
+  block_delta: ({ id, delta }) =>
+    isNonEmptyString(id) && typeof delta === "string" ? { type: "block_delta", id, delta } : null,
+  block: ({ id, name, content }) =>
+    isNonEmptyString(id) && isNonEmptyString(name) && typeof content === "string"
+      ? { type: "block", id, name, content }
+      : null,
+  block_error: ({ id, reason }) =>
+    isNonEmptyString(id) && isBlockErrorReason(reason) ? { type: "block_error", id, reason } : null,
+  block_end: ({ id, as }) =>
+    isNonEmptyString(id) && isBlockEndForm(as) ? { type: "block_end", id, as } : null,
   context_usage: ({ contextTokens, contextWindow, model }) => {
     if (!isIndex(contextTokens)) return null;
     return {

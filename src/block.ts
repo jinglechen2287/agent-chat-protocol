@@ -182,9 +182,25 @@ export function fencedBlockFinder(kind: BlockKind): BlockFinder {
  * to one blank line and the result is trimmed.
  */
 export function withoutBlock(raw: string, block: BlockMatch): string {
-  return (raw.slice(0, block.index) + raw.slice(block.end))
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return withoutBlocks(raw, [block]);
+}
+
+/** `raw` with each block cut out, by {@link withoutBlock}'s rule. The blocks come in order and don't overlap. */
+export function withoutBlocks(raw: string, blocks: readonly Pick<BlockMatch, "index" | "end">[]): string {
+  let text = "";
+  let from = 0;
+  for (const block of blocks) {
+    text += raw.slice(from, block.index);
+    from = block.end;
+  }
+  return (text + raw.slice(from)).replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** `line` read as an opening fence, as the streamer reads one: a ``` after `indent` spaces or tabs, then the info string. Undefined for any other line. */
+export function openingFence(line: string): { indent: number; info: string } | undefined {
+  const opening = /^[ \t]*```/.exec(line);
+  if (!opening) return undefined;
+  return { indent: opening[0].length - FENCE.length, info: fenceInfo(line.slice(opening[0].length)) };
 }
 
 export interface ExtractedBlock<T> {

@@ -564,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 16;
+declare const PROTOCOL_VERSION = 17;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -665,6 +665,8 @@ interface PendingMessage {
 type CompactionPhase = "started" | "finished" | "failed";
 /** `manual` when the user asked for the compaction, `auto` when the agent CLI decided on it. */
 type CompactionTrigger = "manual" | "auto";
+/** Why a registered block did not complete: `too_large` when its body passed its kind's byte cap. */
+type BlockErrorReason = "too_large";
 /** Why a turn ended without completing. `user` is a deliberate cancel;
  * `timeout` is the runner's wall-clock limit. Render them differently. */
 type AbortReason = "user" | "timeout";
@@ -827,6 +829,48 @@ type ChatStreamEvent =
   delta: string;
 } |
 /**
+ * A block of a kind the host registered opened in the assistant message still being written. `id` names this one occurrence, unique within the turn, so two blocks of one kind in a message stay apart; `index` counts assistant messages within the turn, matching `assistant_text_delta`. Every occurrence starts with this event and ends with exactly one `block`, `block_error` or `block_end` under the same id, unless the turn's terminal event comes first, which ends every block still open. Clients MAY show a live preview keyed by `id`. Replayable, and not transcript content by itself.
+ */
+{
+  type: "block_start";
+  id: string;
+  name: string;
+  index: number;
+} |
+/**
+ * A newline-terminated run of completed lines from the open block `id`, verbatim: indentation and blank lines are content. Clients MAY append deltas to that block's preview, and MUST discard the preview when the block ends. Like text fragments they are best-effort scratch state, never persisted, and a block may end with no deltas before it.
+ */
+{
+  type: "block_delta";
+  id: string;
+  delta: string;
+} |
+/**
+ * A completed block of a registered kind: `content` is the block body. A transcript message alongside `assistant_text`, which keeps the surrounding prose; the app that registered `name` decides how to render it. It replaces the preview of the same `id`.
+ */
+{
+  type: "block";
+  id: string;
+  name: string;
+  content: string;
+} |
+/**
+ * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so it was cut off, and neither the stream nor the message text carries the rest of it. Clients MUST discard the preview, and MAY show the failure where the block would have been.
+ */
+{
+  type: "block_error";
+  id: string;
+  reason: BlockErrorReason;
+} |
+/**
+ * The block `id` completed as something other than a block. `text`: it was still open when its message ended, or its body was blank, so its raw text stays in the message's prose. Clients MUST discard the preview.
+ */
+{
+  type: "block_end";
+  id: string;
+  as: "text";
+} |
+/**
  * A context-window usage snapshot for the turn. Non-terminal and may arrive
  * more than once (each supersedes the last); clients render the latest as a
  * context meter. `contextWindow` is absent when the provider reported no
@@ -980,5 +1024,5 @@ declare function threadTitleEvent(state: {
   title: string;
 }): ThreadTitleEvent;
 //#endregion
-export { ControlValues as A, QuestionItem as B, VIEW_PROMPT as C, validateViewSpec as D, parseViewBlock as E, initialControlValues as F, CHAT_TITLE_RECENT_MESSAGE_LIMIT as G, formatQuestionAnswers as H, parseControlsBlock as I, normalizeChatTitle as J, ChatTitleMessage as K, validateControls as L, ParsedControlsText as M, SelectControl as N, ColorControl as O, SliderControl as P, valuesEqual as R, VIEW_CATALOG as S, ViewSpec as T, parseQuestionBlock as U, QuestionSpec as V, CHAT_TITLE_MAX_LENGTH as W, truncateChatTitle as X, toChatTitleMessages as Y, ToolPlanItem as _, BackgroundAgentStatus as a, threadTitleEvent as b, CompactionPhase as c, McpElicitationAction as d, McpServerStatus as f, ToolCallDetail as g, ThreadTitleEvent as h, BackgroundAgentProgress as i, ControlsSpec as j, Control as k, CompactionTrigger as l, PendingMessage as m, AttachmentRef as n, ChatEventOf as o, PROTOCOL_VERSION as p, fallbackChatTitle as q, BackgroundAgent as r, ChatStreamEvent as s, AbortReason as t, McpElicitation as u, ToolTaskMetadata as v, ViewComponent as w, ParsedViewText as x, isTerminalEvent as y, ParsedQuestionText as z };
-//# sourceMappingURL=events-BUvbcsov.d.ts.map
+export { Control as A, ParsedQuestionText as B, VIEW_CATALOG as C, parseViewBlock as D, ViewSpec as E, SliderControl as F, CHAT_TITLE_MAX_LENGTH as G, QuestionSpec as H, initialControlValues as I, fallbackChatTitle as J, CHAT_TITLE_RECENT_MESSAGE_LIMIT as K, parseControlsBlock as L, ControlsSpec as M, ParsedControlsText as N, validateViewSpec as O, SelectControl as P, validateControls as R, ParsedViewText as S, ViewComponent as T, formatQuestionAnswers as U, QuestionItem as V, parseQuestionBlock as W, toChatTitleMessages as X, normalizeChatTitle as Y, truncateChatTitle as Z, ToolCallDetail as _, BackgroundAgentStatus as a, isTerminalEvent as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, ThreadTitleEvent as g, PendingMessage as h, BackgroundAgentProgress as i, ControlValues as j, ColorControl as k, CompactionPhase as l, PROTOCOL_VERSION as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, ChatTitleMessage as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolPlanItem as v, VIEW_PROMPT as w, threadTitleEvent as x, ToolTaskMetadata as y, valuesEqual as z };
+//# sourceMappingURL=events-Yy0OIobx.d.ts.map

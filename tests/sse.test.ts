@@ -1174,3 +1174,47 @@ describe("compaction events", () => {
     expect(decode("compaction", { ...base, phase: "failed", error: 5 })).toEqual({ type: "compaction", ...base, phase: "failed" });
   });
 });
+
+describe("registered block events", () => {
+  const roundTrip = (ev: ChatStreamEvent) => mapSseToChatEvent(parseSseBuffer(encodeChatEvent(ev)).events[0]!);
+  const decode = (event: string, data: unknown) => mapSseToChatEvent({ event, data });
+
+  it("round-trips each event", () => {
+    const events: ChatStreamEvent[] = [
+      { type: "block_start", id: "block-1", name: "agent-chart", index: 2 },
+      { type: "block_delta", id: "block-1", delta: "a,1\n" },
+      { type: "block", id: "block-1", name: "agent-chart", content: "a,1\nb,2" },
+      { type: "block_error", id: "block-2", reason: "too_large" },
+      { type: "block_end", id: "block-3", as: "text" },
+    ];
+    for (const ev of events) expect(roundTrip(ev)).toEqual(ev);
+  });
+
+  it("keeps an empty delta or content", () => {
+    expect(decode("block_delta", { id: "b", delta: "" })).toEqual({ type: "block_delta", id: "b", delta: "" });
+    expect(decode("block", { id: "b", name: "n", content: "" })).toEqual({ type: "block", id: "b", name: "n", content: "" });
+  });
+
+  it("drops a block_start without an id, a name or a valid index", () => {
+    const base = { id: "block-1", name: "agent-chart", index: 0 };
+    expect(decode("block_start", { ...base, id: "" })).toBeNull();
+    expect(decode("block_start", { ...base, name: 5 })).toBeNull();
+    expect(decode("block_start", { ...base, name: "" })).toBeNull();
+    expect(decode("block_start", { ...base, index: -1 })).toBeNull();
+    expect(decode("block_start", { ...base, index: 0.5 })).toBeNull();
+  });
+
+  it("drops a delta or a block whose fields it can't read", () => {
+    expect(decode("block_delta", { id: "b" })).toBeNull();
+    expect(decode("block_delta", { delta: "x\n" })).toBeNull();
+    expect(decode("block", { id: "b", name: "n" })).toBeNull();
+    expect(decode("block", { id: "b", content: "x" })).toBeNull();
+  });
+
+  it("drops an ending with an unknown reason or form", () => {
+    expect(decode("block_error", { id: "b", reason: "invalid" })).toBeNull();
+    expect(decode("block_error", { id: "", reason: "too_large" })).toBeNull();
+    expect(decode("block_end", { id: "b", as: "html" })).toBeNull();
+    expect(decode("block_end", { id: "b" })).toBeNull();
+  });
+});

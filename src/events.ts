@@ -15,7 +15,7 @@ import type { ViewComponent, ViewSpec } from "./view";
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
 
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
@@ -122,6 +122,9 @@ export type CompactionPhase = "started" | "finished" | "failed";
 
 /** `manual` when the user asked for the compaction, `auto` when the agent CLI decided on it. */
 export type CompactionTrigger = "manual" | "auto";
+
+/** Why a registered block did not complete: `too_large` when its body passed its kind's byte cap. */
+export type BlockErrorReason = "too_large";
 
 /** Why a turn ended without completing. `user` is a deliberate cancel;
  * `timeout` is the runner's wall-clock limit. Render them differently. */
@@ -255,6 +258,26 @@ export type ChatStreamEvent =
    * deltas at all.
    */
   | { type: "html_delta"; index: number; delta: string }
+  /**
+   * A block of a kind the host registered opened in the assistant message still being written. `id` names this one occurrence, unique within the turn, so two blocks of one kind in a message stay apart; `index` counts assistant messages within the turn, matching `assistant_text_delta`. Every occurrence starts with this event and ends with exactly one `block`, `block_error` or `block_end` under the same id, unless the turn's terminal event comes first, which ends every block still open. Clients MAY show a live preview keyed by `id`. Replayable, and not transcript content by itself.
+   */
+  | { type: "block_start"; id: string; name: string; index: number }
+  /**
+   * A newline-terminated run of completed lines from the open block `id`, verbatim: indentation and blank lines are content. Clients MAY append deltas to that block's preview, and MUST discard the preview when the block ends. Like text fragments they are best-effort scratch state, never persisted, and a block may end with no deltas before it.
+   */
+  | { type: "block_delta"; id: string; delta: string }
+  /**
+   * A completed block of a registered kind: `content` is the block body. A transcript message alongside `assistant_text`, which keeps the surrounding prose; the app that registered `name` decides how to render it. It replaces the preview of the same `id`.
+   */
+  | { type: "block"; id: string; name: string; content: string }
+  /**
+   * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so it was cut off, and neither the stream nor the message text carries the rest of it. Clients MUST discard the preview, and MAY show the failure where the block would have been.
+   */
+  | { type: "block_error"; id: string; reason: BlockErrorReason }
+  /**
+   * The block `id` completed as something other than a block. `text`: it was still open when its message ended, or its body was blank, so its raw text stays in the message's prose. Clients MUST discard the preview.
+   */
+  | { type: "block_end"; id: string; as: "text" }
   /**
    * A context-window usage snapshot for the turn. Non-terminal and may arrive
    * more than once (each supersedes the last); clients render the latest as a
