@@ -1,12 +1,14 @@
-import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-vydbvSRd.js";
+import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-DAz1TEIa.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/registered-blocks.d.ts
 /** One block kind a host registers. */
 interface RegisteredBlockKind {
   /** The fence's info string: ```` ```agent-chart ````. */
   name: string;
-  /** The most UTF-8 bytes the block's body may hold. A block that passes it is cut off and ends as `block_error`. */
+  /** The most UTF-8 bytes the block's body may hold. Its lines stop streaming at the cap; how the block then ends is `overCap`'s. */
   maxBytes: number;
+  /** How a block that passed `maxBytes` ends when its message completes: `error` (the default) cuts it out of the message's text and ends it as `block_error`; `text` leaves it in the text, as a block still open at the end of its message is left, and ends it as `block_end { as: "text" }`. */
+  overCap?: "error" | "text";
 }
 //#endregion
 //#region src/server/bridge.d.ts

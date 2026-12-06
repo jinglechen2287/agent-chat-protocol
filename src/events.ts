@@ -271,11 +271,11 @@ export type ChatStreamEvent =
    */
   | { type: "block"; id: string; name: string; content: string }
   /**
-   * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so its deltas stopped there, and the message text doesn't carry it. It arrives when its message completes, so clients MUST discard the preview and that message's fragments, and MAY show the failure where the block would have been.
+   * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so its deltas stopped there, and the message text doesn't carry it. A kind registered with `overCap: "text"` ends such a block as `block_end` instead. It arrives when its message completes, so clients MUST discard the preview and that message's fragments, and MAY show the failure where the block would have been.
    */
   | { type: "block_error"; id: string; reason: BlockErrorReason }
   /**
-   * The block `id` completed as something other than a block. `text`: it was still open when its message ended, or its body was blank, so its raw text stays in the message's prose. It arrives when its message completes, so clients MUST discard the preview and that message's fragments.
+   * The block `id` completed as something other than a block. `text`: it was still open when its message ended, its body was blank, or it passed the cap of a kind registered with `overCap: "text"`, so its raw text stays in the message's prose. It arrives when its message completes, so clients MUST discard the preview and that message's fragments.
    */
   | { type: "block_end"; id: string; as: "text" }
   /**

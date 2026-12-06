@@ -232,6 +232,70 @@ describe("the byte cap", () => {
     }
   });
 
+  it("keeps a block over the cap in its message's text, ending it as text, for a kind that asks for that", () => {
+    const chart = { ...CHART, overCap: "text" as const };
+    const message = `Before.\n\n${fenced("agent-chart", over)}\n\nAfter.`;
+    const streamed = run(message, { blocks: [chart, NOTE] });
+    const [start] = ofType(streamed, "block_start");
+    expect(lifecycles(streamed).get(start!.id)?.filter((type) => type !== "block_delta")).toEqual(["block_start", "block_end"]);
+    expect(ofType(streamed, "block_end")).toEqual([{ type: "block_end", id: start!.id, as: "text" }]);
+    expect(ofType(streamed, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+    // Completed with nothing streamed first, it never opened: it is text, as a block left open is.
+    const completed = complete(message, { blocks: [chart, NOTE] });
+    expect(blockEvents(completed)).toEqual([]);
+    expect(ofType(completed, "assistant_text")).toEqual([{ type: "assistant_text", text: message }]);
+  });
+
+  it("keeps a block kept as text exactly as written, blank lines included, beside a block that is lifted", () => {
+    const chart = { ...CHART, overCap: "text" as const };
+    const kept = fenced("agent-chart", `${"€".repeat(10)}\n\n\n${"€".repeat(12)}`);
+    const message = `${kept}\n\nBetween.\n\n\n${fenced("agent-chart", "small")}\n\n\nAfter.`;
+    const events = complete(message, { blocks: [chart] });
+    expect(ofType(events, "block").map(({ content }) => content)).toEqual(["small"]);
+    // Only the blank lines the lifted block leaves stacked together collapse.
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: `${kept}\n\nBetween.\n\nAfter.` }]);
+  });
+
+  it("keeps a block kept as text at the end of its message whole, its trailing spaces and line breaks included, after a block that is lifted", () => {
+    const chart = { ...CHART, overCap: "text" as const };
+    const open = `\`\`\`agent-chart\n${"€".repeat(22)}  \n\n`;
+    const message = `${fenced("agent-chart", "small")}\n\nBetween.\n${open}`;
+    const events = complete(message, { blocks: [chart] });
+    expect(ofType(events, "block").map(({ content }) => content)).toEqual(["small"]);
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: `Between.\n${open}` }]);
+  });
+
+  it("completes a message of many blocks in time that grows with the message, not its square", () => {
+    const message = Array.from({ length: 8_000 }, (_, at) => `section ${at}\n\n${fenced("agent-chart", "x")}`).join("\n\n");
+    const started = performance.now();
+    const events = complete(message);
+    expect(ofType(events, "block")).toHaveLength(8_000);
+    expect(performance.now() - started).toBeLessThan(400);
+  });
+
+  it("keeps the indent of a block kept as text that comes first once another is lifted", () => {
+    const chart = { ...CHART, overCap: "text" as const };
+    const indented = `    \`\`\`agent-chart\n    ${over}\n    \`\`\``;
+    const message = `${fenced("agent-chart", "small")}\n${indented}\n\nAfter.`;
+    const events = complete(message, { blocks: [chart] });
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: `${indented}\n\nAfter.` }]);
+  });
+
+  it("leaves no text behind a message of lifted blocks only, an indented one among them", () => {
+    const message = `${fenced("agent-chart", "x")}\n  ${fenced("agent-note", "y")}`;
+    const events = complete(message);
+    expect(ofType(events, "block")).toHaveLength(2);
+    expect(ofType(events, "assistant_text")).toEqual([]);
+  });
+
+  it("still lifts a block of that kind that fits, beside one over the cap that stays text", () => {
+    const chart = { ...CHART, overCap: "text" as const };
+    const message = `${fenced("agent-chart", over)}\n\nBetween.\n\n${fenced("agent-chart", "small")}`;
+    const events = complete(message, { blocks: [chart] });
+    expect(ofType(events, "block").map(({ content }) => content)).toEqual(["small"]);
+    expect(ofType(events, "assistant_text")).toEqual([{ type: "assistant_text", text: `${fenced("agent-chart", over)}\n\nBetween.` }]);
+  });
+
   it("applies each kind's own cap", () => {
     const body = "n".repeat(500);
     const events = run([fenced("agent-note", body), fenced("agent-chart", body), ""].join("\n"));
@@ -402,6 +466,7 @@ describe("the built-in agent-html kind", () => {
     "<proposed_plan>\n# T\n```agent-html\n<p>x</p>\n```\n</proposed_plan>\nafter",
     "Run:\n```sh\nbun test\n```\nDone.",
     "```agent-html\n<p>unclosed",
+    `    # Overview\n${page}`,
   ];
   for (const message of UNCHANGED) {
     it(`emits the same events with and without registered kinds: ${JSON.stringify(message.slice(0, 30))}`, () => {
@@ -446,5 +511,10 @@ describe("registration", () => {
     for (const maxBytes of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(make({ blocks: [{ name: "agent-chart", maxBytes }] }), String(maxBytes)).toThrow();
     }
+  });
+
+  it("refuses an overCap that is neither error nor text", () => {
+    expect(make({ blocks: [{ name: "agent-chart", maxBytes: 64, overCap: "drop" as never }] })).toThrow();
+    expect(make({ blocks: [{ name: "agent-chart", maxBytes: 64, overCap: "text" }] })).not.toThrow();
   });
 });

@@ -10,8 +10,10 @@ import { BLOCK_KINDS, type BlockKind } from "../block";
 export interface RegisteredBlockKind {
   /** The fence's info string: ```` ```agent-chart ````. */
   name: string;
-  /** The most UTF-8 bytes the block's body may hold. A block that passes it is cut off and ends as `block_error`. */
+  /** The most UTF-8 bytes the block's body may hold. Its lines stop streaming at the cap; how the block then ends is `overCap`'s. */
   maxBytes: number;
+  /** How a block that passed `maxBytes` ends when its message completes: `error` (the default) cuts it out of the message's text and ends it as `block_error`; `text` leaves it in the text, as a block still open at the end of its message is left, and ends it as `block_end { as: "text" }`. */
+  overCap?: "error" | "text";
 }
 
 /** The fences one bridge reads as blocks. */
@@ -23,14 +25,14 @@ export interface BlockTable {
 /** What a fence's info string can hold and still name one block: no whitespace and no backtick. */
 const FENCE_NAME = /^[^\s`]+$/;
 
-/** The table for a bridge's options. Throws on a registration no fence could name, a name a built-in kind already has, a name given twice, or a cap that isn't a positive whole number of bytes. With `builtinHtml` false, agent-html is not built in, so it can be registered. */
+/** The table for a bridge's options. Throws on a registration no fence could name, a name a built-in kind already has, a name given twice, a cap that isn't a positive whole number of bytes, or an overCap that is neither "error" nor "text". With `builtinHtml` false, agent-html is not built in, so it can be registered. */
 export function blockTable(blocks: readonly RegisteredBlockKind[] = [], builtinHtml = true): BlockTable {
   const builtin = new Map<string, BlockKind>();
   for (const kind of Object.values(BLOCK_KINDS)) {
     if (builtinHtml || kind.name !== BLOCK_KINDS.html.name) builtin.set(kind.name, kind);
   }
   const registered = new Map<string, RegisteredBlockKind>();
-  for (const { name, maxBytes } of blocks) {
+  for (const { name, maxBytes, overCap = "error" } of blocks) {
     if (typeof name !== "string" || !FENCE_NAME.test(name)) {
       throw new TypeError(`Block kind name ${JSON.stringify(name)} can't be a fence's info string.`);
     }
@@ -42,7 +44,10 @@ export function blockTable(blocks: readonly RegisteredBlockKind[] = [], builtinH
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
       throw new RangeError(`Block kind ${name} needs maxBytes to be a positive whole number, not ${maxBytes}.`);
     }
-    registered.set(name, { name, maxBytes });
+    if (overCap !== "error" && overCap !== "text") {
+      throw new TypeError(`Block kind ${name} needs overCap to be "error" or "text", not ${JSON.stringify(overCap)}.`);
+    }
+    registered.set(name, { name, maxBytes, overCap });
   }
   return { builtin, registered };
 }

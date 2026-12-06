@@ -276,15 +276,44 @@ function closedBody(raw, bodyStart, closing) {
 function withoutBlock(raw, block) {
 	return (raw.slice(0, block.index) + raw.slice(block.end)).replace(/\n{3,}/g, "\n\n").trim();
 }
-/** `raw` with each block cut out, the blocks in order and not overlapping. A run of three or more line breaks, LF or CRLF, collapses to its first two, and the result is trimmed. {@link withoutBlock} keeps its LF-only rule, so the default reader's text stays as it was. */
-function withoutBlocks(raw, blocks) {
-	let text = "";
+/** `raw` with each of `blocks` cut out, in any order, none overlapping another or a kept block. A run of three or more line breaks, LF or CRLF, collapses to its first two, and the result is trimmed, except within `kept`: blocks left in the text, whose bodies stay exactly as written, blank lines and trailing whitespace included. With nothing kept, the whole text is tidied as it always was. {@link withoutBlock} keeps its LF-only rule, so the default reader's text stays as it was. */
+function withoutBlocks(raw, blocks, kept = []) {
+	const marks = [...blocks.map((span) => ({
+		...span,
+		keep: false
+	})), ...kept.map((span) => ({
+		...span,
+		keep: true
+	}))].sort((a, b) => a.index - b.index);
+	/** The text left, as runs: prose, which is tidied, and kept blocks, which aren't. */
+	const runs = [];
+	let prose = "";
 	let from = 0;
-	for (const block of blocks) {
-		text += raw.slice(from, block.index);
-		from = block.end;
+	for (const mark of marks) {
+		prose += raw.slice(from, mark.index);
+		if (mark.keep) {
+			runs.push({
+				text: prose,
+				keep: false
+			}, {
+				text: raw.slice(mark.index, mark.end),
+				keep: true
+			});
+			prose = "";
+		}
+		from = mark.end;
 	}
-	return (text + raw.slice(from)).replace(/(\r?\n)(\r?\n)(?:\r?\n)+/g, "$1$2").trim();
+	runs.push({
+		text: prose + raw.slice(from),
+		keep: false
+	});
+	return runs.map(({ text, keep }, at) => {
+		if (keep) return text;
+		let tidied = text.replace(/(\r?\n)(\r?\n)(?:\r?\n)+/g, "$1$2");
+		if (at === 0) tidied = tidied.trimStart();
+		if (at === runs.length - 1) tidied = tidied.trimEnd();
+		return tidied;
+	}).join("");
 }
 /** `line` read as an opening fence, as the streamer reads one: a ``` after `indent` spaces or tabs, then the info string. Undefined for any other line. */
 function openingFence(line) {
@@ -1241,4 +1270,4 @@ function parseHtmlBlock(raw) {
 //#endregion
 export { closedBody as A, threadTitleEvent as B, isFiniteNumber as C, memberOf as D, isRecord as E, openingFence as F, stripCodeFence as G, CHAT_TITLE_RECENT_MESSAGE_LIMIT as H, utf8Length as I, toChatTitleMessages as K, withoutBlocks as L, fenceInfo as M, findClosingLine as N, parseJson as O, findLine as P, PROTOCOL_VERSION as R, hasText as S, isNonEmptyString as T, fallbackChatTitle as U, CHAT_TITLE_MAX_LENGTH as V, normalizeChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closingLine as j, BLOCK_KINDS as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, truncateChatTitle as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, isTerminalEvent as z };
 
-//# sourceMappingURL=html-xVwNzFGA.js.map
+//# sourceMappingURL=html-q6kGyH3x.js.map

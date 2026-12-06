@@ -1,4 +1,4 @@
-import { A as closedBody, B as threadTitleEvent, E as isRecord, F as openingFence, G as stripCodeFence, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, I as utf8Length, K as toChatTitleMessages, L as withoutBlocks, M as fenceInfo, N as findClosingLine, O as parseJson, P as findLine, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as truncateChatTitle, u as validateViewComponent, x as hasOwn, z as isTerminalEvent } from "../html-xVwNzFGA.js";
+import { A as closedBody, B as threadTitleEvent, E as isRecord, F as openingFence, G as stripCodeFence, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, I as utf8Length, K as toChatTitleMessages, L as withoutBlocks, M as fenceInfo, N as findClosingLine, O as parseJson, P as findLine, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as truncateChatTitle, u as validateViewComponent, x as hasOwn, z as isTerminalEvent } from "../html-q6kGyH3x.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -209,12 +209,12 @@ function createTaskCallTracker(emit) {
 */
 /** What a fence's info string can hold and still name one block: no whitespace and no backtick. */
 const FENCE_NAME = /^[^\s`]+$/;
-/** The table for a bridge's options. Throws on a registration no fence could name, a name a built-in kind already has, a name given twice, or a cap that isn't a positive whole number of bytes. With `builtinHtml` false, agent-html is not built in, so it can be registered. */
+/** The table for a bridge's options. Throws on a registration no fence could name, a name a built-in kind already has, a name given twice, a cap that isn't a positive whole number of bytes, or an overCap that is neither "error" nor "text". With `builtinHtml` false, agent-html is not built in, so it can be registered. */
 function blockTable(blocks = [], builtinHtml = true) {
 	const builtin = /* @__PURE__ */ new Map();
 	for (const kind of Object.values(BLOCK_KINDS)) if (builtinHtml || kind.name !== BLOCK_KINDS.html.name) builtin.set(kind.name, kind);
 	const registered = /* @__PURE__ */ new Map();
-	for (const { name, maxBytes } of blocks) {
+	for (const { name, maxBytes, overCap = "error" } of blocks) {
 		if (typeof name !== "string" || !FENCE_NAME.test(name)) throw new TypeError(`Block kind name ${JSON.stringify(name)} can't be a fence's info string.`);
 		if (builtin.has(name)) {
 			const hint = name === BLOCK_KINDS.html.name ? " Pass builtinHtml: false to register it." : "";
@@ -222,9 +222,11 @@ function blockTable(blocks = [], builtinHtml = true) {
 		}
 		if (registered.has(name)) throw new Error(`Block kind ${name} is registered twice.`);
 		if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError(`Block kind ${name} needs maxBytes to be a positive whole number, not ${maxBytes}.`);
+		if (overCap !== "error" && overCap !== "text") throw new TypeError(`Block kind ${name} needs overCap to be "error" or "text", not ${JSON.stringify(overCap)}.`);
 		registered.set(name, {
 			name,
-			maxBytes
+			maxBytes,
+			overCap
 		});
 	}
 	return {
@@ -474,6 +476,8 @@ function readInOrder(raw, table, controlsValidator) {
 */
 function readByOwner(raw, table, controlsValidator) {
 	const cuts = [];
+	/** Registered blocks that stay in the text: their bodies are kept as written. */
+	const kept = [];
 	const blocks = [];
 	let plan = null;
 	let planTagSeen = false;
@@ -516,7 +520,11 @@ function readByOwner(raw, table, controlsValidator) {
 				name: registered.name,
 				outcome
 			});
-			if (outcome.type !== "text") cuts.push(span);
+			if (outcome.type === "text") kept.push({
+				index: lineStart,
+				end: span.end
+			});
+			else cuts.push(span);
 		} else if (builtin && closing && !firstBuiltin.has(builtin.name)) firstBuiltin.set(builtin.name, span);
 		if (!closing) break;
 		lineStart = closing.next;
@@ -533,9 +541,8 @@ function readByOwner(raw, table, controlsValidator) {
 	const controls = builtinValue(BLOCK_KINDS.controls.name, (text) => parseControlsBlock(text, controlsValidator).controls);
 	const view = builtinValue(BLOCK_KINDS.view.name, (text) => parseViewBlock(text).view);
 	const html = builtinValue(BLOCK_KINDS.html.name, (text) => parseHtmlBlock(text).html);
-	cuts.sort((a, b) => a.index - b.index);
 	return {
-		text: cuts.length > 0 ? withoutBlocks(raw, cuts) : raw,
+		text: cuts.length > 0 ? withoutBlocks(raw, cuts, kept) : raw,
 		plan,
 		question,
 		controls,
@@ -544,10 +551,10 @@ function readByOwner(raw, table, controlsValidator) {
 		blocks
 	};
 }
-/** How a registered block ends, from its body as written. The cap comes first, so a block over it is cut out even when it never closed. */
+/** How a registered block ends, from its body as written. The cap comes first, so a block over it ends as its kind's overCap says even when it never closed: cut out, or left in the text. */
 function registeredOutcome(kind, rawBody, closed) {
 	const body = rawBody.replace(/\r\n/g, "\n");
-	if (utf8Length(body) > kind.maxBytes) return { type: "too_large" };
+	if (utf8Length(body) > kind.maxBytes) return kind.overCap === "text" ? { type: "text" } : { type: "too_large" };
 	if (!closed || body.trim() === "") return { type: "text" };
 	return {
 		type: "block",

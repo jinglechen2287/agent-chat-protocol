@@ -213,15 +213,35 @@ export function withoutBlock(raw: string, block: BlockMatch): string {
     .trim();
 }
 
-/** `raw` with each block cut out, the blocks in order and not overlapping. A run of three or more line breaks, LF or CRLF, collapses to its first two, and the result is trimmed. {@link withoutBlock} keeps its LF-only rule, so the default reader's text stays as it was. */
-export function withoutBlocks(raw: string, blocks: readonly Pick<BlockMatch, "index" | "end">[]): string {
-  let text = "";
+/** `raw` with each of `blocks` cut out, in any order, none overlapping another or a kept block. A run of three or more line breaks, LF or CRLF, collapses to its first two, and the result is trimmed, except within `kept`: blocks left in the text, whose bodies stay exactly as written, blank lines and trailing whitespace included. With nothing kept, the whole text is tidied as it always was. {@link withoutBlock} keeps its LF-only rule, so the default reader's text stays as it was. */
+export function withoutBlocks(
+  raw: string,
+  blocks: readonly Pick<BlockMatch, "index" | "end">[],
+  kept: readonly Pick<BlockMatch, "index" | "end">[] = [],
+): string {
+  const marks = [...blocks.map((span) => ({ ...span, keep: false })), ...kept.map((span) => ({ ...span, keep: true }))].sort((a, b) => a.index - b.index);
+  /** The text left, as runs: prose, which is tidied, and kept blocks, which aren't. */
+  const runs: { text: string; keep: boolean }[] = [];
+  let prose = "";
   let from = 0;
-  for (const block of blocks) {
-    text += raw.slice(from, block.index);
-    from = block.end;
+  for (const mark of marks) {
+    prose += raw.slice(from, mark.index);
+    if (mark.keep) {
+      runs.push({ text: prose, keep: false }, { text: raw.slice(mark.index, mark.end), keep: true });
+      prose = "";
+    }
+    from = mark.end;
   }
-  return (text + raw.slice(from)).replace(/(\r?\n)(\r?\n)(?:\r?\n)+/g, "$1$2").trim();
+  runs.push({ text: prose + raw.slice(from), keep: false });
+  return runs
+    .map(({ text, keep }, at) => {
+      if (keep) return text;
+      let tidied = text.replace(/(\r?\n)(\r?\n)(?:\r?\n)+/g, "$1$2");
+      if (at === 0) tidied = tidied.trimStart();
+      if (at === runs.length - 1) tidied = tidied.trimEnd();
+      return tidied;
+    })
+    .join("");
 }
 
 /** `line` read as an opening fence, as the streamer reads one: a ``` after `indent` spaces or tabs, then the info string. Undefined for any other line. */

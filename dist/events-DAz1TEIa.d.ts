@@ -855,7 +855,7 @@ type ChatStreamEvent =
   content: string;
 } |
 /**
- * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so its deltas stopped there, and the message text doesn't carry it. It arrives when its message completes, so clients MUST discard the preview and that message's fragments, and MAY show the failure where the block would have been.
+ * The block `id` did not complete. `too_large`: its body passed its kind's byte cap, so its deltas stopped there, and the message text doesn't carry it. A kind registered with `overCap: "text"` ends such a block as `block_end` instead. It arrives when its message completes, so clients MUST discard the preview and that message's fragments, and MAY show the failure where the block would have been.
  */
 {
   type: "block_error";
@@ -863,7 +863,7 @@ type ChatStreamEvent =
   reason: BlockErrorReason;
 } |
 /**
- * The block `id` completed as something other than a block. `text`: it was still open when its message ended, or its body was blank, so its raw text stays in the message's prose. It arrives when its message completes, so clients MUST discard the preview and that message's fragments.
+ * The block `id` completed as something other than a block. `text`: it was still open when its message ended, its body was blank, or it passed the cap of a kind registered with `overCap: "text"`, so its raw text stays in the message's prose. It arrives when its message completes, so clients MUST discard the preview and that message's fragments.
  */
 {
   type: "block_end";
@@ -1025,4 +1025,4 @@ declare function threadTitleEvent(state: {
 }): ThreadTitleEvent;
 //#endregion
 export { Control as A, ParsedQuestionText as B, VIEW_CATALOG as C, parseViewBlock as D, ViewSpec as E, SliderControl as F, CHAT_TITLE_MAX_LENGTH as G, QuestionSpec as H, initialControlValues as I, fallbackChatTitle as J, CHAT_TITLE_RECENT_MESSAGE_LIMIT as K, parseControlsBlock as L, ControlsSpec as M, ParsedControlsText as N, validateViewSpec as O, SelectControl as P, validateControls as R, ParsedViewText as S, ViewComponent as T, formatQuestionAnswers as U, QuestionItem as V, parseQuestionBlock as W, toChatTitleMessages as X, normalizeChatTitle as Y, truncateChatTitle as Z, ToolCallDetail as _, BackgroundAgentStatus as a, isTerminalEvent as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, ThreadTitleEvent as g, PendingMessage as h, BackgroundAgentProgress as i, ControlValues as j, ColorControl as k, CompactionPhase as l, PROTOCOL_VERSION as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, ChatTitleMessage as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolPlanItem as v, VIEW_PROMPT as w, threadTitleEvent as x, ToolTaskMetadata as y, valuesEqual as z };
-//# sourceMappingURL=events-vydbvSRd.d.ts.map
+//# sourceMappingURL=events-DAz1TEIa.d.ts.map

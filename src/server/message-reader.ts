@@ -95,6 +95,8 @@ function readByOwner(
   controlsValidator: (value: unknown) => ControlsSpec | null,
 ): MessageParts {
   const cuts: Span[] = [];
+  /** Registered blocks that stay in the text: their bodies are kept as written. */
+  const kept: Span[] = [];
   const blocks: LiftedBlock[] = [];
   let plan: PlanSpec | null = null;
   let planTagSeen = false;
@@ -130,7 +132,9 @@ function readByOwner(
       const body = closing ? closedBody(raw, bodyStart, closing) : raw.slice(bodyStart).replace(/\r?\n$/, "");
       const outcome = registeredOutcome(registered, body, closing !== null);
       blocks.push({ name: registered.name, outcome });
-      if (outcome.type !== "text") cuts.push(span);
+      // A block kept as text keeps its whole opening line, indent included, so its fences still pair up.
+      if (outcome.type === "text") kept.push({ index: lineStart, end: span.end });
+      else cuts.push(span);
     } else if (builtin && closing && !firstBuiltin.has(builtin.name)) {
       firstBuiltin.set(builtin.name, span);
     }
@@ -151,15 +155,15 @@ function readByOwner(
   const view = builtinValue(BLOCK_KINDS.view.name, (text) => parseViewBlock(text).view);
   const html = builtinValue(BLOCK_KINDS.html.name, (text) => parseHtmlBlock(text).html);
 
-  cuts.sort((a, b) => a.index - b.index);
-  const text = cuts.length > 0 ? withoutBlocks(raw, cuts) : raw;
+  // withoutBlocks puts the cuts and the kept blocks in order.
+  const text = cuts.length > 0 ? withoutBlocks(raw, cuts, kept) : raw;
   return { text, plan, question, controls, view, html, blocks };
 }
 
-/** How a registered block ends, from its body as written. The cap comes first, so a block over it is cut out even when it never closed. */
+/** How a registered block ends, from its body as written. The cap comes first, so a block over it ends as its kind's overCap says even when it never closed: cut out, or left in the text. */
 function registeredOutcome(kind: RegisteredBlockKind, rawBody: string, closed: boolean): LiftedOutcome {
   const body = rawBody.replace(/\r\n/g, "\n");
-  if (utf8Length(body) > kind.maxBytes) return { type: "too_large" };
+  if (utf8Length(body) > kind.maxBytes) return kind.overCap === "text" ? { type: "text" } : { type: "too_large" };
   if (!closed || body.trim() === "") return { type: "text" };
   return { type: "block", content: body };
 }
