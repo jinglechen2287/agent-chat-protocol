@@ -1,4 +1,4 @@
-import { A as closedBody, B as threadTitleEvent, E as isRecord, F as openingFence, G as stripCodeFence, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, I as utf8Length, K as toChatTitleMessages, L as withoutBlocks, M as fenceInfo, N as findClosingLine, O as parseJson, P as findLine, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as truncateChatTitle, u as validateViewComponent, x as hasOwn, z as isTerminalEvent } from "../html-q6kGyH3x.js";
+import { A as closedBody, B as threadTitleEvent, E as isRecord, F as openingFence, G as stripCodeFence, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, I as utf8Length, K as toChatTitleMessages, L as withoutBlocks, M as fenceInfo, N as findClosingLine, O as parseJson, P as findLine, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as truncateChatTitle, u as validateViewComponent, x as hasOwn, z as isTerminalEvent } from "../html-Ca2ahHMm.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -608,7 +608,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 17
+			protocolVersion: 18
 		});
 	};
 	const emitTerminal = (ev) => {

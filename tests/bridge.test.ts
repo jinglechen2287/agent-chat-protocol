@@ -24,7 +24,7 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
-    expect(PROTOCOL_VERSION).toBe(17);
+    expect(PROTOCOL_VERSION).toBe(18);
   });
 
   it("emits a form question that survives encoding and decoding unchanged", () => {
@@ -618,6 +618,23 @@ describe("createChatEventBridge", () => {
         updatedAt: 2_000,
       },
     }]);
+  });
+
+  it("preserves a background-agent provider ID supplied by the host across SSE", () => {
+    const { events, emit } = collect();
+    const bridge = createChatEventBridge(emit);
+    const agent = {
+      id: "agent-1",
+      provider: "acme/model-api",
+      status: "running",
+      startedAt: 1_000,
+      updatedAt: 2_000,
+    } as const;
+
+    bridge.callbacks.onBackgroundAgentUpdate(agent);
+
+    const [frame] = parseSseBuffer(events.map(encodeChatEvent).join("")).events;
+    expect(frame && mapSseToChatEvent(frame)).toEqual({ type: "background_agent_updated", agent });
   });
 
   it("finish emits done with the exit code", () => {

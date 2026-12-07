@@ -83,7 +83,7 @@ function toChatTitleMessages(messages, limit = 12, project) {
 * Version of this event contract. Servers include it on `session_started` so
 * clients replaying buffered events across a deploy can detect skew.
 */
-const PROTOCOL_VERSION = 17;
+const PROTOCOL_VERSION = 18;
 /** True for the three events that end a turn's stream: `done`, `aborted`,
 * `error`. After one of these, no further events arrive for the turn. */
 function isTerminalEvent(ev) {
@@ -1270,4 +1270,4 @@ function parseHtmlBlock(raw) {
 //#endregion
 export { closedBody as A, threadTitleEvent as B, isFiniteNumber as C, memberOf as D, isRecord as E, openingFence as F, stripCodeFence as G, CHAT_TITLE_RECENT_MESSAGE_LIMIT as H, utf8Length as I, toChatTitleMessages as K, withoutBlocks as L, fenceInfo as M, findClosingLine as N, parseJson as O, findLine as P, PROTOCOL_VERSION as R, hasText as S, isNonEmptyString as T, fallbackChatTitle as U, CHAT_TITLE_MAX_LENGTH as V, normalizeChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closingLine as j, BLOCK_KINDS as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, truncateChatTitle as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, isTerminalEvent as z };
 
-//# sourceMappingURL=html-q6kGyH3x.js.map
+//# sourceMappingURL=html-Ca2ahHMm.js.map

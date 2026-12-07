@@ -1,11 +1,5 @@
-import { B as threadTitleEvent, C as isFiniteNumber, D as memberOf, E as isRecord, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, K as toChatTitleMessages, R as PROTOCOL_VERSION, S as hasText, T as isNonEmptyString, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, c as VIEW_PROMPT, d as validateViewSpec, f as initialControlValues, g as formatQuestionAnswers, h as valuesEqual, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, p as parseControlsBlock, q as truncateChatTitle, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as validateViewComponent, v as validateQuestionItem, w as isIndex, x as hasOwn, y as validateQuestionList, z as isTerminalEvent } from "./html-q6kGyH3x.js";
+import { B as threadTitleEvent, C as isFiniteNumber, D as memberOf, E as isRecord, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, K as toChatTitleMessages, R as PROTOCOL_VERSION, S as hasText, T as isNonEmptyString, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, c as VIEW_PROMPT, d as validateViewSpec, f as initialControlValues, g as formatQuestionAnswers, h as valuesEqual, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, p as parseControlsBlock, q as truncateChatTitle, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as validateViewComponent, v as validateQuestionItem, w as isIndex, x as hasOwn, y as validateQuestionList, z as isTerminalEvent } from "./html-Ca2ahHMm.js";
 //#region src/decode.ts
-const isProvider = memberOf({
-	claude: true,
-	codex: true,
-	agy: true,
-	opencode: true
-});
 const isBackgroundAgentStatus = memberOf({
 	pending: true,
 	running: true,
@@ -316,7 +310,7 @@ function backgroundAgentProgress(value) {
 function backgroundAgent(value) {
 	if (!isRecord(value)) return null;
 	const { id, provider, status, startedAt, updatedAt } = value;
-	if (!hasText(id) || !isProvider(provider) || !isBackgroundAgentStatus(status)) return null;
+	if (!hasText(id) || !hasText(provider) || !isBackgroundAgentStatus(status)) return null;
 	if (!isIndex(startedAt) || !isIndex(updatedAt)) return null;
 	const fields = optionalFields(value);
 	const optional = definedProps({

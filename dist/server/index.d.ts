@@ -1,4 +1,4 @@
-import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-DAz1TEIa.js";
+import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, r as BackgroundAgent, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-TLdYBLNz.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/registered-blocks.d.ts
 /** One block kind a host registers. */
@@ -41,7 +41,9 @@ interface ChatEventBridgeOptions {
 }
 interface ChatEventBridge {
   /** Wire these into the runner's run options. */
-  callbacks: Required<AgentCallbacks>;
+  callbacks: Omit<Required<AgentCallbacks>, "onBackgroundAgentUpdate"> & {
+    onBackgroundAgentUpdate: (agent: BackgroundAgent) => void;
+  };
   /** Call with the runner's result to emit the terminal `done` event. */
   finish(result: {
     exitCode: number;

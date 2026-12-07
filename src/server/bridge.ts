@@ -16,7 +16,6 @@
 
 import type {
   AgentCallbacks,
-  BackgroundAgentInfo,
   CompactionFailureInfo,
   CompactionInfo,
   CompactionStartInfo,
@@ -25,7 +24,7 @@ import type {
   TokenUsage,
   ToolUseInfo,
 } from "agent-cli-runner";
-import { PROTOCOL_VERSION, type ChatStreamEvent, type ToolTaskMetadata } from "../events";
+import { PROTOCOL_VERSION, type BackgroundAgent, type ChatStreamEvent, type ToolTaskMetadata } from "../events";
 import { validateControls, type ControlsSpec } from "../controls";
 import { validateViewComponent } from "../view";
 import { definedProps, parseJson } from "../guards";
@@ -65,7 +64,9 @@ export interface ChatEventBridgeOptions {
 
 export interface ChatEventBridge {
   /** Wire these into the runner's run options. */
-  callbacks: Required<AgentCallbacks>;
+  callbacks: Omit<Required<AgentCallbacks>, "onBackgroundAgentUpdate"> & {
+    onBackgroundAgentUpdate: (agent: BackgroundAgent) => void;
+  };
   /** Call with the runner's result to emit the terminal `done` event. */
   finish(result: { exitCode: number }): void;
   /** Call with the runner's rejection to emit the terminal event: AbortError
@@ -282,7 +283,7 @@ export function createChatEventBridge(
       onAssistantTextDelta: live(onAssistantTextDelta),
       onToolUse: live(tasks.toolUse),
       onToolResult: live(tasks.toolResult),
-      onBackgroundAgentUpdate: live((agent: BackgroundAgentInfo) => {
+      onBackgroundAgentUpdate: live((agent: BackgroundAgent) => {
         emit({ type: "background_agent_updated", agent });
       }),
       onStderr: live((chunk: string) => emit({ type: "stderr", chunk })),

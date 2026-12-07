@@ -45,7 +45,6 @@ import {
 type EventType = ChatStreamEvent["type"];
 type Payload = Record<string, unknown>;
 
-const isProvider = memberOf<BackgroundAgent["provider"]>({ claude: true, codex: true, agy: true, opencode: true });
 const isBackgroundAgentStatus = memberOf<BackgroundAgentStatus>({
   pending: true,
   running: true,
@@ -299,7 +298,7 @@ function backgroundAgentProgress(value: unknown): BackgroundAgentProgress | null
 function backgroundAgent(value: unknown): BackgroundAgent | null {
   if (!isRecord(value)) return null;
   const { id, provider, status, startedAt, updatedAt } = value;
-  if (!hasText(id) || !isProvider(provider) || !isBackgroundAgentStatus(status)) return null;
+  if (!hasText(id) || !hasText(provider) || !isBackgroundAgentStatus(status)) return null;
   if (!isIndex(startedAt) || !isIndex(updatedAt)) return null;
 
   const fields = optionalFields(value);

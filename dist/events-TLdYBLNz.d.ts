@@ -564,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 17;
+declare const PROTOCOL_VERSION = 18;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -593,7 +593,8 @@ interface BackgroundAgentProgress {
 /** A complete, replace-in-place snapshot of one provider background agent. */
 interface BackgroundAgent {
   id: string;
-  provider: "claude" | "codex" | "agy" | "opencode";
+  /** Non-blank provider ID supplied by the host or its backend. */
+  provider: string;
   parentToolCallId?: string;
   description?: string;
   agentType?: string;
@@ -1025,4 +1026,4 @@ declare function threadTitleEvent(state: {
 }): ThreadTitleEvent;
 //#endregion
 export { Control as A, ParsedQuestionText as B, VIEW_CATALOG as C, parseViewBlock as D, ViewSpec as E, SliderControl as F, CHAT_TITLE_MAX_LENGTH as G, QuestionSpec as H, initialControlValues as I, fallbackChatTitle as J, CHAT_TITLE_RECENT_MESSAGE_LIMIT as K, parseControlsBlock as L, ControlsSpec as M, ParsedControlsText as N, validateViewSpec as O, SelectControl as P, validateControls as R, ParsedViewText as S, ViewComponent as T, formatQuestionAnswers as U, QuestionItem as V, parseQuestionBlock as W, toChatTitleMessages as X, normalizeChatTitle as Y, truncateChatTitle as Z, ToolCallDetail as _, BackgroundAgentStatus as a, isTerminalEvent as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, ThreadTitleEvent as g, PendingMessage as h, BackgroundAgentProgress as i, ControlValues as j, ColorControl as k, CompactionPhase as l, PROTOCOL_VERSION as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, ChatTitleMessage as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolPlanItem as v, VIEW_PROMPT as w, threadTitleEvent as x, ToolTaskMetadata as y, valuesEqual as z };
-//# sourceMappingURL=events-DAz1TEIa.d.ts.map
+//# sourceMappingURL=events-TLdYBLNz.d.ts.map
