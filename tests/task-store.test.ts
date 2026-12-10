@@ -430,6 +430,19 @@ describe("createTaskStore", () => {
         { type: "thinking_delta", index: 0, delta: "after block delta" },
       ]);
     });
+
+    it("buffers completed thinking in task.events, clears thinking scratch, and keeps prose scratch intact", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, { type: "assistant_text_delta", index: 0, delta: "Part 1. " });
+      store.push(task, { type: "thinking_delta", index: 0, delta: "checking" });
+      store.push(task, { type: "thinking", text: "checking" });
+      expect(task.events).toEqual([{ type: "thinking", text: "checking" }]);
+      expect(store.replay(task)).toEqual([
+        { type: "thinking", text: "checking" },
+        { type: "assistant_text_delta", index: 0, delta: "Part 1. " },
+      ]);
+    });
   });
 
   it("leaves no prose to replay after a message of only an over-cap block", () => {

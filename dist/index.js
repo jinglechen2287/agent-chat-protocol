@@ -1,4 +1,4 @@
-import { A as BLOCK_KINDS, B as isTerminalEvent, C as isFiniteNumber, D as isRecord, E as isPositiveIndex, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, J as truncateChatTitle, O as memberOf, S as hasText, T as isNonEmptyString, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, c as VIEW_PROMPT, d as validateViewSpec, f as initialControlValues, g as formatQuestionAnswers, h as valuesEqual, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, p as parseControlsBlock, q as toChatTitleMessages, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as validateViewComponent, v as validateQuestionItem, w as isIndex, x as hasOwn, y as validateQuestionList, z as PROTOCOL_VERSION } from "./html-DPP-TOjB.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, C as isFiniteNumber, D as isRecord, E as isPositiveIndex, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, J as truncateChatTitle, O as memberOf, S as hasText, T as isNonEmptyString, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, c as VIEW_PROMPT, d as validateViewSpec, f as initialControlValues, g as formatQuestionAnswers, h as valuesEqual, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, p as parseControlsBlock, q as toChatTitleMessages, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as validateViewComponent, v as validateQuestionItem, w as isIndex, x as hasOwn, y as validateQuestionList, z as PROTOCOL_VERSION } from "./html-C_5iwQSy.js";
 //#region src/decode.ts
 const isBackgroundAgentStatus = memberOf({
 	pending: true,
@@ -55,6 +55,10 @@ const DECODERS = {
 		type: "assistant_text_delta",
 		index,
 		delta
+	} : null,
+	thinking: ({ text }) => typeof text === "string" ? {
+		type: "thinking",
+		text
 	} : null,
 	thinking_delta: ({ index, delta }) => isIndex(index) && typeof delta === "string" ? {
 		type: "thinking_delta",

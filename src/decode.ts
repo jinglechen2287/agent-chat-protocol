@@ -84,6 +84,8 @@ const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
     isIndex(index) && typeof delta === "string"
       ? { type: "assistant_text_delta", index, delta }
       : null,
+  thinking: ({ text }) =>
+    typeof text === "string" ? { type: "thinking", text } : null,
   thinking_delta: ({ index, delta }) =>
     isIndex(index) && typeof delta === "string"
       ? { type: "thinking_delta", index, delta }

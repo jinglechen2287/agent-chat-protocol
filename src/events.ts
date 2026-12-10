@@ -15,7 +15,7 @@ import type { ViewComponent, ViewSpec } from "./view";
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
@@ -176,6 +176,14 @@ export type ChatStreamEvent =
    */
   | { type: "assistant_text_delta"; index: number; delta: string }
   /**
+   * A completed reasoning phase produced by the model. Replayable and
+   * persistable in stream order relative to prose and tool calls; supersedes
+   * any preceding `thinking_delta` fragments. Clients MAY render it as a
+   * collapsed expandable reasoning card and MUST NOT treat it as assistant
+   * reply prose.
+   */
+  | { type: "thinking"; text: string }
+  /**
    * A fragment of the model's reasoning while working on assistant message
    * `index` (counted from 0, matching `assistant_text_delta`).
    *
@@ -183,9 +191,9 @@ export type ChatStreamEvent =
    * persisted, a turn may emit none at all (for example on non-reasoning
    * models), and replay holds only the current in-progress reasoning phase.
    * Clients MAY show a live reasoning indicator or a collapsible thought
-   * preview, and MUST treat any subsequent non-metadata event (prose, tool
-   * call, media, block, or terminal event) as ending the current reasoning
-   * phase.
+   * preview, and MUST discard any in-flight fragments when a `thinking` event
+   * or any subsequent non-metadata event (prose, tool call, media, block, or
+   * terminal event) arrives.
    */
   | { type: "thinking_delta"; index: number; delta: string }
   /**

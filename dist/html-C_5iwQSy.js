@@ -83,7 +83,7 @@ function toChatTitleMessages(messages, limit = 12, project) {
 * Version of this event contract. Servers include it on `session_started` so
 * clients replaying buffered events across a deploy can detect skew.
 */
-const PROTOCOL_VERSION = 20;
+const PROTOCOL_VERSION = 21;
 /** True for the three events that end a turn's stream: `done`, `aborted`,
 * `error`. After one of these, no further events arrive for the turn. */
 function isTerminalEvent(ev) {
@@ -1274,4 +1274,4 @@ function parseHtmlBlock(raw) {
 //#endregion
 export { BLOCK_KINDS as A, isTerminalEvent as B, isFiniteNumber as C, isRecord as D, isPositiveIndex as E, findLine as F, normalizeChatTitle as G, CHAT_TITLE_MAX_LENGTH as H, openingFence as I, truncateChatTitle as J, stripCodeFence as K, utf8Length as L, closingLine as M, fenceInfo as N, memberOf as O, findClosingLine as P, withoutBlocks as R, hasText as S, isNonEmptyString as T, CHAT_TITLE_RECENT_MESSAGE_LIMIT as U, threadTitleEvent as V, fallbackChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closedBody as j, parseJson as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, toChatTitleMessages as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, PROTOCOL_VERSION as z };
 
-//# sourceMappingURL=html-DPP-TOjB.js.map
+//# sourceMappingURL=html-C_5iwQSy.js.map

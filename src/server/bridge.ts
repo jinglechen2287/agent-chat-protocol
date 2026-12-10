@@ -138,6 +138,16 @@ export function createChatEventBridge(
   // `assistant_text` lands.
   const textStream = createTextDeltaStream(table);
   let messageIndex = 0;
+  let thinkingBuffer = "";
+
+  /** Closes the current reasoning phase into a durable `thinking` event before
+   * prose, tool calls, compaction, or the terminal event. */
+  const flushThinking = (): void => {
+    if (terminal || !thinkingBuffer) return;
+    const text = thinkingBuffer;
+    thinkingBuffer = "";
+    emit({ type: "thinking", text });
+  };
 
   // Registered blocks. Each occurrence gets an id unique within the turn; the ones the stream opened in the message being written wait here for the completed message to say how they end.
   let blockCount = 0;
@@ -176,6 +186,7 @@ export function createChatEventBridge(
 
   const onAssistantTextDelta = (chunk: string): void => {
     const { text, viewLines, htmlLines, blocks } = textStream.push(chunk);
+    if (text || htmlLines.length > 0 || viewLines.length > 0 || blocks.length > 0) flushThinking();
     if (text) emit({ type: "assistant_text_delta", index: messageIndex, delta: text });
     if (htmlLines.length > 0) {
       emit({ type: "html_delta", index: messageIndex, delta: htmlLines.join("") });
@@ -202,10 +213,13 @@ export function createChatEventBridge(
   };
 
   const onThinkingDelta = (chunk: string): void => {
-    if (chunk) emit({ type: "thinking_delta", index: messageIndex, delta: chunk });
+    if (!chunk) return;
+    thinkingBuffer += chunk;
+    emit({ type: "thinking_delta", index: messageIndex, delta: chunk });
   };
 
   const onAssistantText = (text: string): void => {
+    flushThinking();
     for (const ev of assistantMessageEvents(readMessage(text, table, controlsValidator), settleBlocks)) emit(ev);
     // This message is now transcript content; fragments start over for the
     // next one, whether or not this one produced an `assistant_text`.
@@ -255,6 +269,7 @@ export function createChatEventBridge(
   const onCompactionStart = (info: CompactionStartInfo): void => {
     // A start repeated while the attempt is open is the same attempt: a second id would leave the first open for the rest of the turn.
     if (openCompactionId !== undefined) return;
+    flushThinking();
     openCompactionId = nextCompactionId();
     emit({
       type: "compaction",
@@ -300,7 +315,10 @@ export function createChatEventBridge(
       onAssistantText: live(onAssistantText),
       onAssistantTextDelta: live(onAssistantTextDelta),
       onThinkingDelta: live(onThinkingDelta),
-      onToolUse: live(tasks.toolUse),
+      onToolUse: live((info: ToolUseInfo) => {
+        flushThinking();
+        tasks.toolUse(info);
+      }),
       onToolResult: live(tasks.toolResult),
       onBackgroundAgentUpdate: live((agent: BackgroundAgent) => {
         emit({ type: "background_agent_updated", agent });
@@ -314,10 +332,14 @@ export function createChatEventBridge(
       onMcpElicitation,
     },
     finish(result: { exitCode: number }): void {
+      if (terminal) return;
+      flushThinking();
       tasks.flush();
       emitTerminal({ type: "done", exitCode: result.exitCode });
     },
     fail(err: unknown): void {
+      if (terminal) return;
+      flushThinking();
       tasks.flush();
       const name = (err as { name?: string } | null)?.name;
       if (name === "AbortError") {

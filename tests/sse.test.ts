@@ -158,6 +158,14 @@ describe("mapSseToChatEvent", () => {
     ).toEqual({ type: "thinking_delta", index: 1, delta: "checking" });
   });
 
+  it("maps thinking and rejects malformed payloads", () => {
+    expect(
+      mapSseToChatEvent({ event: "thinking", data: { text: "**Checking**" } }),
+    ).toEqual({ type: "thinking", text: "**Checking**" });
+    expect(mapSseToChatEvent({ event: "thinking", data: {} })).toBeNull();
+    expect(mapSseToChatEvent({ event: "thinking", data: { text: 42 } })).toBeNull();
+  });
+
   it("rejects thinking_delta without a valid index or delta", () => {
     for (const data of [
       { index: -1, delta: "x" },

@@ -66,7 +66,8 @@ describe("streamed text documentation", () => {
     expect(readme).toContain("are kept **out** of that buffer");
   });
 
-  it("documents thinking_delta as a fragment event", () => {
+  it("documents thinking and thinking_delta", () => {
+    expect(readme).toContain("**`thinking`**");
     expect(readme).toContain("**`thinking_delta`**");
   });
 });

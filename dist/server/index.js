@@ -1,4 +1,4 @@
-import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-DPP-TOjB.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-C_5iwQSy.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -608,7 +608,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 20
+			protocolVersion: 21
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -620,6 +620,18 @@ function createChatEventBridge(emit, options = {}) {
 	const controlsValidator = options.controlsValidator ?? validateControls;
 	const textStream = createTextDeltaStream(table);
 	let messageIndex = 0;
+	let thinkingBuffer = "";
+	/** Closes the current reasoning phase into a durable `thinking` event before
+	* prose, tool calls, compaction, or the terminal event. */
+	const flushThinking = () => {
+		if (terminal || !thinkingBuffer) return;
+		const text = thinkingBuffer;
+		thinkingBuffer = "";
+		emit({
+			type: "thinking",
+			text
+		});
+	};
 	let blockCount = 0;
 	const nextBlockId = () => {
 		blockCount += 1;
@@ -673,6 +685,7 @@ function createChatEventBridge(emit, options = {}) {
 	};
 	const onAssistantTextDelta = (chunk) => {
 		const { text, viewLines, htmlLines, blocks } = textStream.push(chunk);
+		if (text || htmlLines.length > 0 || viewLines.length > 0 || blocks.length > 0) flushThinking();
 		if (text) emit({
 			type: "assistant_text_delta",
 			index: messageIndex,
@@ -716,13 +729,16 @@ function createChatEventBridge(emit, options = {}) {
 		}
 	};
 	const onThinkingDelta = (chunk) => {
-		if (chunk) emit({
+		if (!chunk) return;
+		thinkingBuffer += chunk;
+		emit({
 			type: "thinking_delta",
 			index: messageIndex,
 			delta: chunk
 		});
 	};
 	const onAssistantText = (text) => {
+		flushThinking();
 		for (const ev of assistantMessageEvents(readMessage(text, table, controlsValidator), settleBlocks)) emit(ev);
 		streamedBlocks = [];
 		textStream.reset();
@@ -763,6 +779,7 @@ function createChatEventBridge(emit, options = {}) {
 	};
 	const onCompactionStart = (info) => {
 		if (openCompactionId !== void 0) return;
+		flushThinking();
 		openCompactionId = nextCompactionId();
 		emit({
 			type: "compaction",
@@ -811,7 +828,10 @@ function createChatEventBridge(emit, options = {}) {
 			onAssistantText: live(onAssistantText),
 			onAssistantTextDelta: live(onAssistantTextDelta),
 			onThinkingDelta: live(onThinkingDelta),
-			onToolUse: live(tasks.toolUse),
+			onToolUse: live((info) => {
+				flushThinking();
+				tasks.toolUse(info);
+			}),
 			onToolResult: live(tasks.toolResult),
 			onBackgroundAgentUpdate: live((agent) => {
 				emit({
@@ -834,6 +854,8 @@ function createChatEventBridge(emit, options = {}) {
 			onMcpElicitation
 		},
 		finish(result) {
+			if (terminal) return;
+			flushThinking();
 			tasks.flush();
 			emitTerminal({
 				type: "done",
@@ -841,6 +863,8 @@ function createChatEventBridge(emit, options = {}) {
 			});
 		},
 		fail(err) {
+			if (terminal) return;
+			flushThinking();
 			tasks.flush();
 			const name = err?.name;
 			if (name === "AbortError") emitTerminal({
@@ -948,6 +972,7 @@ function keep(entry, ev) {
 			}
 			return;
 		}
+		case "thinking":
 		case "tool_use":
 		case "media":
 		case "user_message":

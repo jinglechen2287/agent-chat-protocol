@@ -24,7 +24,7 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
-    expect(PROTOCOL_VERSION).toBe(20);
+    expect(PROTOCOL_VERSION).toBe(21);
   });
 
   it("emits a form question that survives encoding and decoding unchanged", () => {
@@ -115,20 +115,52 @@ describe("createChatEventBridge", () => {
       ]);
     });
 
-    it("emits thinking_delta with the current message index, skips empty chunks, and stops after terminal events", () => {
+    it("emits thinking_delta with the current message index, flushes durable thinking before phase changes and finish, skips empty chunks, and stops after terminal events", () => {
       const { events, emit } = collect();
       const bridge = createChatEventBridge(emit);
       bridge.callbacks.onThinkingDelta("step 1");
       bridge.callbacks.onThinkingDelta("");
       bridge.callbacks.onAssistantText("one");
-      bridge.callbacks.onThinkingDelta("step 2");
+      bridge.callbacks.onThinkingDelta("step ");
+      bridge.callbacks.onThinkingDelta("2");
+      bridge.callbacks.onToolUse({ callId: "c1", name: "Read", summary: "a.ts", input: {} });
+      bridge.callbacks.onThinkingDelta("wrap up");
+      bridge.callbacks.onAssistantTextDelta("Hello");
+      bridge.callbacks.onAssistantText("Hello");
+      bridge.callbacks.onThinkingDelta("trailing");
+      bridge.finish({ exitCode: 0 });
       bridge.finish({ exitCode: 0 });
       bridge.callbacks.onThinkingDelta("late");
       expect(events).toEqual([
         { type: "thinking_delta", index: 0, delta: "step 1" },
+        { type: "thinking", text: "step 1" },
         { type: "assistant_text", text: "one" },
-        { type: "thinking_delta", index: 1, delta: "step 2" },
+        { type: "thinking_delta", index: 1, delta: "step " },
+        { type: "thinking_delta", index: 1, delta: "2" },
+        { type: "thinking", text: "step 2" },
+        { type: "tool_use", name: "Read", summary: "a.ts", details: [{ label: "File", value: "a.ts" }] },
+        { type: "thinking_delta", index: 1, delta: "wrap up" },
+        { type: "thinking", text: "wrap up" },
+        { type: "assistant_text_delta", index: 1, delta: "Hello" },
+        { type: "assistant_text", text: "Hello" },
+        { type: "thinking_delta", index: 2, delta: "trailing" },
+        { type: "thinking", text: "trailing" },
         { type: "done", exitCode: 0 },
+      ]);
+    });
+
+    it("flushes thinking on onToolUse even when TaskCreate emission waits for onToolResult", () => {
+      const { events, emit } = collect();
+      const bridge = createChatEventBridge(emit);
+      bridge.callbacks.onThinkingDelta("before");
+      bridge.callbacks.onToolUse({ callId: "tc-1", name: "TaskCreate", input: { subject: "Ship" } });
+      bridge.callbacks.onThinkingDelta("after");
+      bridge.callbacks.onToolResult({ callId: "tc-1", content: "Task #1 created" });
+      bridge.finish({ exitCode: 0 });
+      expect(events.filter((e) => e.type === "thinking" || e.type === "tool_use")).toMatchObject([
+        { type: "thinking", text: "before" },
+        { type: "tool_use", name: "TaskCreate" },
+        { type: "thinking", text: "after" },
       ]);
     });
 

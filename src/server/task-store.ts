@@ -37,7 +37,7 @@ export interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `thinking_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments. `thinking_delta` scratch also clears whenever prose, `view_line`, `html_delta`, `block_delta`, `tool_use`, `media`, `user_message`, or `block_start` arrives so only the current reasoning phase replays. `block`, `block_error` and `block_end` arrive when their message completes, so each drops that message's fragments and its own block's. The turn's terminal event drops every fragment still held. */
+  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `thinking_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments. `thinking_delta` scratch also clears whenever `thinking`, prose, `view_line`, `html_delta`, `block_delta`, `tool_use`, `media`, `user_message`, or `block_start` arrives so only the current reasoning phase replays. `block`, `block_error` and `block_end` arrive when their message completes, so each drops that message's fragments and its own block's. The turn's terminal event drops every fragment still held. */
   push(task: TurnTask, ev: ChatStreamEvent): void;
   /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, one `block_delta` per open block holding its body so far (in the order the blocks started), and one `thinking_delta` holding any active reasoning phase. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
   replay(task: TurnTask): ChatStreamEvent[];
@@ -163,6 +163,7 @@ function keep(entry: Entry, ev: ChatStreamEvent): void {
       }
       return;
     }
+    case "thinking":
     case "tool_use":
     case "media":
     case "user_message":
