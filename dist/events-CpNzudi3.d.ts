@@ -564,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 18;
+declare const PROTOCOL_VERSION = 19;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -639,6 +639,15 @@ interface AttachmentRef {
   mimeType: string;
   /** Bytes. */
   size: number;
+}
+/** A media file the agent or host sent in the transcript. `id` names it to the
+ * host's attachment route; the bytes never ride the stream. */
+interface MediaAttachment extends AttachmentRef {
+  alt?: string;
+  /** Pixel width when known. */
+  width?: number;
+  /** Pixel height when known. */
+  height?: number;
 }
 /** Words the user sent that wait on the host: a `steer` for the running turn
  * the agent hasn't taken yet, or a `queue`d message to run as a turn of its
@@ -988,6 +997,18 @@ type ChatStreamEvent =
   attachments?: AttachmentRef[];
 } |
 /**
+ * Media attachments sent by the agent or host. Each item references a
+ * host-served file by `id` (the bytes never ride the stream). `name`, `alt`,
+ * and `caption` are untrusted agent-supplied text. Non-terminal and
+ * replayable; like `tool_use`, a reconnecting client replays buffered
+ * `media` events ahead of any unfinished message's text deltas.
+ */
+{
+  type: "media";
+  attachments: MediaAttachment[];
+  caption?: string;
+} |
+/**
  * Raw stderr from the agent CLI. Diagnostic channel — clients MAY ignore it
  * or surface it in a collapsed log. Never render it as assistant prose.
  */
@@ -1025,5 +1046,5 @@ declare function threadTitleEvent(state: {
   title: string;
 }): ThreadTitleEvent;
 //#endregion
-export { Control as A, ParsedQuestionText as B, VIEW_CATALOG as C, parseViewBlock as D, ViewSpec as E, SliderControl as F, CHAT_TITLE_MAX_LENGTH as G, QuestionSpec as H, initialControlValues as I, fallbackChatTitle as J, CHAT_TITLE_RECENT_MESSAGE_LIMIT as K, parseControlsBlock as L, ControlsSpec as M, ParsedControlsText as N, validateViewSpec as O, SelectControl as P, validateControls as R, ParsedViewText as S, ViewComponent as T, formatQuestionAnswers as U, QuestionItem as V, parseQuestionBlock as W, toChatTitleMessages as X, normalizeChatTitle as Y, truncateChatTitle as Z, ToolCallDetail as _, BackgroundAgentStatus as a, isTerminalEvent as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, ThreadTitleEvent as g, PendingMessage as h, BackgroundAgentProgress as i, ControlValues as j, ColorControl as k, CompactionPhase as l, PROTOCOL_VERSION as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, ChatTitleMessage as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolPlanItem as v, VIEW_PROMPT as w, threadTitleEvent as x, ToolTaskMetadata as y, valuesEqual as z };
-//# sourceMappingURL=events-TLdYBLNz.d.ts.map
+export { ColorControl as A, valuesEqual as B, ParsedViewText as C, ViewSpec as D, ViewComponent as E, SelectControl as F, parseQuestionBlock as G, QuestionItem as H, SliderControl as I, ChatTitleMessage as J, CHAT_TITLE_MAX_LENGTH as K, initialControlValues as L, ControlValues as M, ControlsSpec as N, parseViewBlock as O, ParsedControlsText as P, truncateChatTitle as Q, parseControlsBlock as R, threadTitleEvent as S, VIEW_PROMPT as T, QuestionSpec as U, ParsedQuestionText as V, formatQuestionAnswers as W, normalizeChatTitle as X, fallbackChatTitle as Y, toChatTitleMessages as Z, ThreadTitleEvent as _, BackgroundAgentStatus as a, ToolTaskMetadata as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, PendingMessage as g, PROTOCOL_VERSION as h, BackgroundAgentProgress as i, Control as j, validateViewSpec as k, CompactionPhase as l, MediaAttachment as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, CHAT_TITLE_RECENT_MESSAGE_LIMIT as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolCallDetail as v, VIEW_CATALOG as w, isTerminalEvent as x, ToolPlanItem as y, validateControls as z };
+//# sourceMappingURL=events-CpNzudi3.d.ts.map

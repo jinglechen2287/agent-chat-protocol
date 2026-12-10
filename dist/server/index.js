@@ -1,4 +1,4 @@
-import { A as closedBody, B as threadTitleEvent, E as isRecord, F as openingFence, G as stripCodeFence, H as CHAT_TITLE_RECENT_MESSAGE_LIMIT, I as utf8Length, K as toChatTitleMessages, L as withoutBlocks, M as fenceInfo, N as findClosingLine, O as parseJson, P as findLine, U as fallbackChatTitle, V as CHAT_TITLE_MAX_LENGTH, W as normalizeChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closingLine, k as BLOCK_KINDS, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as truncateChatTitle, u as validateViewComponent, x as hasOwn, z as isTerminalEvent } from "../html-Ca2ahHMm.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-B9zvKuvf.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -221,7 +221,7 @@ function blockTable(blocks = [], builtinHtml = true) {
 			throw new Error(`Block kind ${name} is built in.${hint}`);
 		}
 		if (registered.has(name)) throw new Error(`Block kind ${name} is registered twice.`);
-		if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError(`Block kind ${name} needs maxBytes to be a positive whole number, not ${maxBytes}.`);
+		if (!isPositiveIndex(maxBytes)) throw new RangeError(`Block kind ${name} needs maxBytes to be a positive whole number, not ${maxBytes}.`);
 		if (overCap !== "error" && overCap !== "text") throw new TypeError(`Block kind ${name} needs overCap to be "error" or "text", not ${JSON.stringify(overCap)}.`);
 		registered.set(name, {
 			name,
@@ -608,7 +608,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 18
+			protocolVersion: 19
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -722,12 +722,19 @@ function createChatEventBridge(emit, options = {}) {
 		messageIndex += 1;
 	};
 	const tasks = createTaskCallTracker((info, task) => {
-		const details = toolCallDetails(info);
+		let custom;
+		if (options.formatToolUse) try {
+			custom = options.formatToolUse(info);
+		} catch {
+			custom = void 0;
+		}
+		const summary = custom?.summary ?? info.summary;
+		const details = Array.isArray(custom?.details) ? custom.details : toolCallDetails(info);
 		emit({
 			type: "tool_use",
 			name: info.name,
 			...definedProps({
-				summary: info.summary,
+				summary,
 				details: details.length > 0 ? details : void 0,
 				task,
 				plan: info.planItems && info.planItems.length > 0 ? info.planItems : void 0

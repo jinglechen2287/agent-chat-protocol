@@ -21,6 +21,7 @@ import type {
   McpElicitation,
   McpElicitationAction,
   McpServerStatus,
+  MediaAttachment,
   PendingMessage,
   AbortReason,
   ToolCallDetail,
@@ -38,6 +39,7 @@ import {
   isFiniteNumber,
   isIndex,
   isNonEmptyString,
+  isPositiveIndex,
   isRecord,
   memberOf,
 } from "./guards";
@@ -203,6 +205,16 @@ const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
       ...(attachments.length > 0 ? { attachments } : {}),
     };
   },
+  media: ({ attachments: rawAttachments, caption }) => {
+    const attachments = listOf(rawAttachments, mediaAttachment);
+    if (!attachments || attachments.length === 0) return null;
+    if (caption !== undefined && typeof caption !== "string") return null;
+    return {
+      type: "media",
+      attachments,
+      ...(caption !== undefined && caption !== "" ? { caption } : {}),
+    };
+  },
   stderr: ({ chunk }) => (typeof chunk === "string" ? { type: "stderr", chunk } : null),
   done: ({ exitCode }) => ({
     type: "done",
@@ -353,6 +365,23 @@ function attachmentRef(entry: unknown): AttachmentRef | null {
   const { id, name, mimeType, size } = entry;
   if (!isNonEmptyString(id) || !isNonEmptyString(name) || !isNonEmptyString(mimeType)) return null;
   return isIndex(size) ? { id, name, mimeType, size } : null;
+}
+
+function mediaAttachment(entry: unknown): MediaAttachment | null {
+  const base = attachmentRef(entry);
+  if (!base || !isRecord(entry)) return null;
+  const { alt, width, height } = entry;
+  if (alt !== undefined && typeof alt !== "string") return null;
+  if (width !== undefined && !isPositiveIndex(width)) return null;
+  if (height !== undefined && !isPositiveIndex(height)) return null;
+  return {
+    ...base,
+    ...definedProps({
+      alt: alt !== undefined && alt !== "" ? alt : undefined,
+      width,
+      height,
+    }),
+  };
 }
 
 function mcpServerStatus(entry: unknown): McpServerStatus | null {

@@ -5,6 +5,7 @@
  */
 
 import { BLOCK_KINDS, type BlockKind } from "../block";
+import { isPositiveIndex } from "../guards";
 
 /** One block kind a host registers. */
 export interface RegisteredBlockKind {
@@ -41,7 +42,7 @@ export function blockTable(blocks: readonly RegisteredBlockKind[] = [], builtinH
       throw new Error(`Block kind ${name} is built in.${hint}`);
     }
     if (registered.has(name)) throw new Error(`Block kind ${name} is registered twice.`);
-    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    if (!isPositiveIndex(maxBytes)) {
       throw new RangeError(`Block kind ${name} needs maxBytes to be a positive whole number, not ${maxBytes}.`);
     }
     if (overCap !== "error" && overCap !== "text") {

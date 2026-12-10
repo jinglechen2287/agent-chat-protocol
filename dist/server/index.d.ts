@@ -1,4 +1,4 @@
-import { G as CHAT_TITLE_MAX_LENGTH, J as fallbackChatTitle, K as CHAT_TITLE_RECENT_MESSAGE_LIMIT, M as ControlsSpec, X as toChatTitleMessages, Y as normalizeChatTitle, Z as truncateChatTitle, _ as ToolCallDetail, c as ChatStreamEvent, g as ThreadTitleEvent, q as ChatTitleMessage, r as BackgroundAgent, x as threadTitleEvent, y as ToolTaskMetadata } from "../events-TLdYBLNz.js";
+import { J as ChatTitleMessage, K as CHAT_TITLE_MAX_LENGTH, N as ControlsSpec, Q as truncateChatTitle, S as threadTitleEvent, X as normalizeChatTitle, Y as fallbackChatTitle, Z as toChatTitleMessages, _ as ThreadTitleEvent, b as ToolTaskMetadata, c as ChatStreamEvent, q as CHAT_TITLE_RECENT_MESSAGE_LIMIT, r as BackgroundAgent, v as ToolCallDetail } from "../events-CpNzudi3.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/registered-blocks.d.ts
 /** One block kind a host registers. */
@@ -38,7 +38,14 @@ interface ChatEventBridgeOptions {
   blocks?: readonly RegisteredBlockKind[];
   /** Whether ```` ```agent-html ```` is the built-in page block, emitted as `html` and `html_delta`. Default true. With false, agent-html is a fence like any other: register it in `blocks` to stream it as a block, or leave it out to keep it as text. */
   builtinHtml?: boolean;
+  /** Optional host formatter for tool calls (such as domain MCP or API tools). Return `undefined` (or omit `summary`/`details`) to fall back to the built-in coding-CLI projection; return `details: []` to suppress details. Exceptions are caught and fall back to the built-in projection. */
+  formatToolUse?: ToolUseFormatter;
 }
+/** Optional per-call formatter for `tool_use` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
+type ToolUseFormatter = (info: ToolUseInfo) => {
+  summary?: string;
+  details?: ToolCallDetail[];
+} | undefined;
 interface ChatEventBridge {
   /** Wire these into the runner's run options. */
   callbacks: Omit<Required<AgentCallbacks>, "onBackgroundAgentUpdate"> & {
@@ -182,5 +189,5 @@ interface ThreadTitleResult {
  */
 declare function createThreadTitleGenerator(options: ChatTitleGeneratorOptions): (request: ThreadTitleRequest) => Promise<ThreadTitleResult>;
 //#endregion
-export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, type ChatEventBridge, type ChatEventBridgeOptions, type ChatTitleGeneratorOptions, type ChatTitleMessage, type ChatTitleProvider, type ChatTitleRunRequest, type ChatTitleRunResult, type ChatTitleRunner, type ChatTitleSource, type CompleteOptions, type RegisteredBlockKind, type TaskStore, type TaskStoreOptions, type ThreadTitleEvent, type ThreadTitleRequest, type ThreadTitleResult, type TurnTask, createChatEventBridge, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, threadTitleEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
+export { CHAT_TITLE_MAX_LENGTH, CHAT_TITLE_MODELS, CHAT_TITLE_RECENT_MESSAGE_LIMIT, type ChatEventBridge, type ChatEventBridgeOptions, type ChatTitleGeneratorOptions, type ChatTitleMessage, type ChatTitleProvider, type ChatTitleRunRequest, type ChatTitleRunResult, type ChatTitleRunner, type ChatTitleSource, type CompleteOptions, type RegisteredBlockKind, type TaskStore, type TaskStoreOptions, type ThreadTitleEvent, type ThreadTitleRequest, type ThreadTitleResult, type ToolUseFormatter, type TurnTask, createChatEventBridge, createTaskStore, createThreadTitleGenerator, fallbackChatTitle, normalizeChatTitle, threadTitleEvent, toChatTitleMessages, toolCallDetails, toolTaskMetadata, truncateChatTitle };
 //# sourceMappingURL=index.d.ts.map

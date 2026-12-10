@@ -83,7 +83,7 @@ function toChatTitleMessages(messages, limit = 12, project) {
 * Version of this event contract. Servers include it on `session_started` so
 * clients replaying buffered events across a deploy can detect skew.
 */
-const PROTOCOL_VERSION = 18;
+const PROTOCOL_VERSION = 19;
 /** True for the three events that end a turn's stream: `done`, `aborted`,
 * `error`. After one of these, no further events arrive for the turn. */
 function isTerminalEvent(ev) {
@@ -379,6 +379,10 @@ function isFiniteNumber(value) {
 /** A non-negative safe integer: a message index, a count, a byte size. */
 function isIndex(value) {
 	return Number.isSafeInteger(value) && value >= 0;
+}
+/** A positive safe integer: image dimensions, byte caps. */
+function isPositiveIndex(value) {
+	return Number.isSafeInteger(value) && value > 0;
 }
 /** An id an agent may give a control or a view component: a letter, then
 * letters, digits, `_` or `-`. */
@@ -1268,6 +1272,6 @@ function parseHtmlBlock(raw) {
 	};
 }
 //#endregion
-export { closedBody as A, threadTitleEvent as B, isFiniteNumber as C, memberOf as D, isRecord as E, openingFence as F, stripCodeFence as G, CHAT_TITLE_RECENT_MESSAGE_LIMIT as H, utf8Length as I, toChatTitleMessages as K, withoutBlocks as L, fenceInfo as M, findClosingLine as N, parseJson as O, findLine as P, PROTOCOL_VERSION as R, hasText as S, isNonEmptyString as T, fallbackChatTitle as U, CHAT_TITLE_MAX_LENGTH as V, normalizeChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closingLine as j, BLOCK_KINDS as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, truncateChatTitle as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, isTerminalEvent as z };
+export { BLOCK_KINDS as A, isTerminalEvent as B, isFiniteNumber as C, isRecord as D, isPositiveIndex as E, findLine as F, normalizeChatTitle as G, CHAT_TITLE_MAX_LENGTH as H, openingFence as I, truncateChatTitle as J, stripCodeFence as K, utf8Length as L, closingLine as M, fenceInfo as N, memberOf as O, findClosingLine as P, withoutBlocks as R, hasText as S, isNonEmptyString as T, CHAT_TITLE_RECENT_MESSAGE_LIMIT as U, threadTitleEvent as V, fallbackChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closedBody as j, parseJson as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, toChatTitleMessages as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, PROTOCOL_VERSION as z };
 
-//# sourceMappingURL=html-Ca2ahHMm.js.map
+//# sourceMappingURL=html-B9zvKuvf.js.map

@@ -15,7 +15,7 @@ import type { ViewComponent, ViewSpec } from "./view";
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
@@ -98,6 +98,16 @@ export interface AttachmentRef {
   mimeType: string;
   /** Bytes. */
   size: number;
+}
+
+/** A media file the agent or host sent in the transcript. `id` names it to the
+ * host's attachment route; the bytes never ride the stream. */
+export interface MediaAttachment extends AttachmentRef {
+  alt?: string;
+  /** Pixel width when known. */
+  width?: number;
+  /** Pixel height when known. */
+  height?: number;
 }
 
 /** Words the user sent that wait on the host: a `steer` for the running turn
@@ -375,6 +385,14 @@ export type ChatStreamEvent =
       /** Files sent with the steer; absent when none. */
       attachments?: AttachmentRef[];
     }
+  /**
+   * Media attachments sent by the agent or host. Each item references a
+   * host-served file by `id` (the bytes never ride the stream). `name`, `alt`,
+   * and `caption` are untrusted agent-supplied text. Non-terminal and
+   * replayable; like `tool_use`, a reconnecting client replays buffered
+   * `media` events ahead of any unfinished message's text deltas.
+   */
+  | { type: "media"; attachments: MediaAttachment[]; caption?: string }
   /**
    * Raw stderr from the agent CLI. Diagnostic channel — clients MAY ignore it
    * or surface it in a collapsed log. Never render it as assistant prose.

@@ -24,7 +24,7 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
-    expect(PROTOCOL_VERSION).toBe(18);
+    expect(PROTOCOL_VERSION).toBe(19);
   });
 
   it("emits a form question that survives encoding and decoding unchanged", () => {
@@ -1031,5 +1031,92 @@ describe("createChatEventBridge compaction", () => {
     bridge.callbacks.onCompaction({ trigger: "manual" });
     bridge.callbacks.onCompaction({ trigger: "manual" });
     expect(compactions(events).map((ev) => ev.id)).toEqual(["compaction-1", "compaction-2"]);
+  });
+});
+
+describe("formatToolUse hook", () => {
+  it("projects custom summary and details when provided, and falls back otherwise", () => {
+    const { events, emit } = collect();
+    const bridge = createChatEventBridge(emit, {
+      formatToolUse: (info) => {
+        if (info.name === "mcp__glasses__read_health") {
+          return {
+            summary: "Reading Apple Health",
+            details: [{ label: "Metrics", value: "sleep, hrv" }],
+          };
+        }
+        return undefined;
+      },
+    });
+    bridge.callbacks.onToolUse({
+      name: "mcp__glasses__read_health",
+      input: { metrics: ["sleep", "hrv"] },
+    });
+    bridge.callbacks.onToolUse({
+      name: "Bash",
+      input: { command: "bun test" },
+    });
+    expect(events).toEqual([
+      {
+        type: "tool_use",
+        name: "mcp__glasses__read_health",
+        summary: "Reading Apple Health",
+        details: [{ label: "Metrics", value: "sleep, hrv" }],
+      },
+      {
+        type: "tool_use",
+        name: "Bash",
+        details: [{ label: "Command", value: "bun test" }],
+      },
+    ]);
+  });
+
+  it("suppresses details when formatToolUse returns an empty details array", () => {
+    const { events, emit } = collect();
+    const bridge = createChatEventBridge(emit, {
+      formatToolUse: () => ({ summary: "Running command", details: [] }),
+    });
+    bridge.callbacks.onToolUse({
+      name: "Bash",
+      input: { command: "bun test" },
+    });
+    expect(events).toEqual([
+      { type: "tool_use", name: "Bash", summary: "Running command" },
+    ]);
+  });
+
+  it("falls back to built-in projection if formatToolUse throws or returns non-array details", () => {
+    const { events, emit } = collect();
+    const throwingBridge = createChatEventBridge(emit, {
+      formatToolUse: () => {
+        throw new Error("boom");
+      },
+    });
+    throwingBridge.callbacks.onToolUse({
+      name: "Bash",
+      summary: "bun test",
+      input: { command: "bun test" },
+    });
+    const badDetailsBridge = createChatEventBridge(emit, {
+      formatToolUse: () => ({ summary: "Custom", details: "invalid" as unknown as [] }),
+    });
+    badDetailsBridge.callbacks.onToolUse({
+      name: "Bash",
+      input: { command: "ls" },
+    });
+    expect(events).toEqual([
+      {
+        type: "tool_use",
+        name: "Bash",
+        summary: "bun test",
+        details: [{ label: "Command", value: "bun test" }],
+      },
+      {
+        type: "tool_use",
+        name: "Bash",
+        summary: "Custom",
+        details: [{ label: "Command", value: "ls" }],
+      },
+    ]);
   });
 });

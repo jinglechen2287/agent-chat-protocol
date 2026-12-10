@@ -29,6 +29,7 @@ export {
   type McpElicitationAction,
   type McpServerStatus,
   type AttachmentRef,
+  type MediaAttachment,
   type PendingMessage,
   type BackgroundAgentStatus,
   type BlockErrorReason,

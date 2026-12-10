@@ -38,6 +38,11 @@ export function isIndex(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
+/** A positive safe integer: image dimensions, byte caps. */
+export function isPositiveIndex(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
 /** An id an agent may give a control or a view component: a letter, then
  * letters, digits, `_` or `-`. */
 export const ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;

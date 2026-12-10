@@ -26,7 +26,7 @@ Layer 1 — agent-cli-runner      (CLI subprocess runtime)
 
 ## The event contract
 
-A turn is a stream of `ChatStreamEvent`s. Protocol version: `PROTOCOL_VERSION = 18` (servers include it on `session_started`).
+A turn is a stream of `ChatStreamEvent`s. Protocol version: `PROTOCOL_VERSION = 19` (servers include it on `session_started`).
 
 | Event | Payload | Terminal |
 | --- | --- | --- |
@@ -55,6 +55,7 @@ A turn is a stream of `ChatStreamEvent`s. Protocol version: `PROTOCOL_VERSION = 
 | `mcp_status` | `servers: McpServerStatus[]` | Every MCP server's status; each snapshot replaces the last. |
 | `mcp_elicitation` | `request: McpElicitation` | An MCP server needs input while its tool call waits. |
 | `mcp_elicitation_resolved` | `id`, `action` | That request is over. |
+| `media` | `attachments: MediaAttachment[]`, `caption?` | Media files sent by the agent or host; bytes stay on the host. |
 | `stderr` | `chunk` | |
 | `done` | `exitCode` | ✓ |
 | `aborted` | `reason?: "user" \| "timeout"` | ✓ |
@@ -91,6 +92,7 @@ What a conforming client MUST do per event. The same text lives as TSDoc on the 
 - **`mcp_status`** — a complete snapshot of every MCP server, replacing the last. Non-terminal and replayable. Clients MAY show it, and MUST NOT add a transcript message for it.
 - **`mcp_elicitation`** — an MCP server needs the user's input and its tool call is waiting. Non-terminal and replayable, and not transcript content. A client that supports it renders the request and answers through the host's own API, quoting `request.id`; the request stays open until a matching `mcp_elicitation_resolved` or the end of the turn. A client that doesn't MAY ignore it, in which case the host's timeout ends the wait. Open `url` only with the user's consent, showing its host, because the server chose it. The answer never appears in the stream.
 - **`mcp_elicitation_resolved`** — request `id` is over, however it ended. Clients MUST retire it.
+- **`media`** — media files sent by the agent or host. Each attachment carries `id`, `name`, `mimeType`, `size`, and optional `alt`, `width`, and `height`; the bytes stay on the host's attachment route. Render `caption`, when present, below the media. `name`, `alt`, and `caption` are agent-supplied text, so treat them as untrusted like `block`. Non-terminal and replayable; like `tool_use`, a reconnecting client replays buffered `media` events ahead of any unfinished message's text deltas.
 - **`stderr`** — diagnostic channel; MAY be ignored or surfaced in a collapsed log. Never render as assistant prose.
 - **`done`** — the turn completed; `exitCode` 0 is success.
 - **`aborted`** — killed before completing. Render `user` (deliberate cancel) and `timeout` (wall-clock limit) differently; absent reason means treat as `user`.
@@ -183,6 +185,7 @@ async function runTurn(turnId: string, prompt: string, sessionId?: string) {
   // above) and buffers everything else.
   const bridge = createChatEventBridge((ev) => store.push(task, ev), {
     ...(sessionId ? {} : { presetSessionId: crypto.randomUUID() }),
+    // Optional: formatToolUse(info) overrides summary/details for domain tools.
   });
   try {
     const result = await runClaude({

@@ -10,6 +10,7 @@ export {
   createChatEventBridge,
   type ChatEventBridge,
   type ChatEventBridgeOptions,
+  type ToolUseFormatter,
 } from "./bridge";
 
 export type { RegisteredBlockKind } from "./registered-blocks";

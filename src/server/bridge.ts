@@ -24,7 +24,7 @@ import type {
   TokenUsage,
   ToolUseInfo,
 } from "agent-cli-runner";
-import { PROTOCOL_VERSION, type BackgroundAgent, type ChatStreamEvent, type ToolTaskMetadata } from "../events";
+import { PROTOCOL_VERSION, type BackgroundAgent, type ChatStreamEvent, type ToolCallDetail, type ToolTaskMetadata } from "../events";
 import { validateControls, type ControlsSpec } from "../controls";
 import { validateViewComponent } from "../view";
 import { definedProps, parseJson } from "../guards";
@@ -60,7 +60,12 @@ export interface ChatEventBridgeOptions {
   blocks?: readonly RegisteredBlockKind[];
   /** Whether ```` ```agent-html ```` is the built-in page block, emitted as `html` and `html_delta`. Default true. With false, agent-html is a fence like any other: register it in `blocks` to stream it as a block, or leave it out to keep it as text. */
   builtinHtml?: boolean;
+  /** Optional host formatter for tool calls (such as domain MCP or API tools). Return `undefined` (or omit `summary`/`details`) to fall back to the built-in coding-CLI projection; return `details: []` to suppress details. Exceptions are caught and fall back to the built-in projection. */
+  formatToolUse?: ToolUseFormatter;
 }
+
+/** Optional per-call formatter for `tool_use` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
+export type ToolUseFormatter = (info: ToolUseInfo) => { summary?: string; details?: ToolCallDetail[] } | undefined;
 
 export interface ChatEventBridge {
   /** Wire these into the runner's run options. */
@@ -206,12 +211,21 @@ export function createChatEventBridge(
   };
 
   const tasks = createTaskCallTracker((info: ToolUseInfo, task: ToolTaskMetadata | undefined) => {
-    const details = toolCallDetails(info);
+    let custom: ReturnType<ToolUseFormatter>;
+    if (options.formatToolUse) {
+      try {
+        custom = options.formatToolUse(info);
+      } catch {
+        custom = undefined;
+      }
+    }
+    const summary = custom?.summary ?? info.summary;
+    const details = Array.isArray(custom?.details) ? custom.details : toolCallDetails(info);
     emit({
       type: "tool_use",
       name: info.name,
       ...definedProps({
-        summary: info.summary,
+        summary,
         details: details.length > 0 ? details : undefined,
         task,
         plan: info.planItems && info.planItems.length > 0 ? info.planItems : undefined,
