@@ -1,4 +1,4 @@
-import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-B9zvKuvf.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-DPP-TOjB.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -608,7 +608,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 19
+			protocolVersion: 20
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -715,6 +715,13 @@ function createChatEventBridge(emit, options = {}) {
 			});
 		}
 	};
+	const onThinkingDelta = (chunk) => {
+		if (chunk) emit({
+			type: "thinking_delta",
+			index: messageIndex,
+			delta: chunk
+		});
+	};
 	const onAssistantText = (text) => {
 		for (const ev of assistantMessageEvents(readMessage(text, table, controlsValidator), settleBlocks)) emit(ev);
 		streamedBlocks = [];
@@ -803,6 +810,7 @@ function createChatEventBridge(emit, options = {}) {
 			onSessionId: live(announceSession),
 			onAssistantText: live(onAssistantText),
 			onAssistantTextDelta: live(onAssistantTextDelta),
+			onThinkingDelta: live(onThinkingDelta),
 			onToolUse: live(tasks.toolUse),
 			onToolResult: live(tasks.toolResult),
 			onBackgroundAgentUpdate: live((agent) => {
@@ -885,6 +893,7 @@ function scratchFor(entry, index) {
 	if (!scratch) {
 		scratch = {
 			text: "",
+			thinking: "",
 			viewLines: [],
 			html: ""
 		};
@@ -892,24 +901,60 @@ function scratchFor(entry, index) {
 	}
 	return scratch;
 }
+/** Drops held reasoning fragments (for one message index, or across every
+* in-flight message when omitted), pruning scratch entries that become empty. */
+function clearThinking(entry, onlyIndex) {
+	const clearAt = (index, scratch) => {
+		if (!scratch.thinking) return;
+		scratch.thinking = "";
+		if (!scratch.text && scratch.viewLines.length === 0 && !scratch.html) entry.scratch.delete(index);
+	};
+	if (onlyIndex !== void 0) {
+		const scratch = entry.scratch.get(onlyIndex);
+		if (scratch) clearAt(onlyIndex, scratch);
+		return;
+	}
+	for (const [index, scratch] of entry.scratch) clearAt(index, scratch);
+}
 /** Keeps `ev` for replay: a fragment in its message's or its block's scratch, anything else in the buffer. */
 function keep(entry, ev) {
 	switch (ev.type) {
-		case "assistant_text_delta":
-			scratchFor(entry, ev.index).text += ev.delta;
-			return;
-		case "view_line":
-			scratchFor(entry, ev.index).viewLines.push(ev);
-			return;
-		case "html_delta":
-			scratchFor(entry, ev.index).html += ev.delta;
-			return;
-		case "block_delta": {
-			const block = entry.blocks.get(ev.id);
-			if (block) block.content += ev.delta;
+		case "assistant_text_delta": {
+			const scratch = scratchFor(entry, ev.index);
+			scratch.text += ev.delta;
+			if (ev.delta) scratch.thinking = "";
 			return;
 		}
+		case "thinking_delta":
+			scratchFor(entry, ev.index).thinking += ev.delta;
+			return;
+		case "view_line": {
+			const scratch = scratchFor(entry, ev.index);
+			scratch.viewLines.push(ev);
+			scratch.thinking = "";
+			return;
+		}
+		case "html_delta": {
+			const scratch = scratchFor(entry, ev.index);
+			scratch.html += ev.delta;
+			scratch.thinking = "";
+			return;
+		}
+		case "block_delta": {
+			const block = entry.blocks.get(ev.id);
+			if (block) {
+				block.content += ev.delta;
+				if (ev.delta) clearThinking(entry, block.index);
+			}
+			return;
+		}
+		case "tool_use":
+		case "media":
+		case "user_message":
+			clearThinking(entry);
+			break;
 		case "block_start":
+			clearThinking(entry);
 			entry.blocks.set(ev.id, {
 				index: ev.index,
 				content: ""
@@ -928,7 +973,7 @@ function keep(entry, ev) {
 	if (isTerminalEvent(ev)) entry.blocks.clear();
 	entry.task.events.push(ev);
 }
-/** One message's scratch as the events that rebuild it. */
+/** One message's non-thinking scratch as the events that rebuild it. */
 function scratchEvents(index, scratch) {
 	if (!scratch) return [];
 	const events = [];
@@ -944,6 +989,15 @@ function scratchEvents(index, scratch) {
 		delta: scratch.html
 	});
 	return events;
+}
+/** The active reasoning scratch for `index`, emitted after text/view/html/block
+* deltas so a reasoning phase that began after them replays in live order. */
+function thinkingEvents(index, scratch) {
+	return scratch?.thinking ? [{
+		type: "thinking_delta",
+		index,
+		delta: scratch.thinking
+	}] : [];
 }
 /** The open blocks of message `index` as the deltas that rebuild them. */
 function blockEvents(blocks, index) {
@@ -1004,7 +1058,11 @@ function createTaskStore(options = {}) {
 			if (!entry) return [...task.events];
 			const indexes = new Set(entry.scratch.keys());
 			for (const block of entry.blocks.values()) indexes.add(block.index);
-			const pending = [...indexes].sort((a, b) => a - b).flatMap((index) => [...scratchEvents(index, entry.scratch.get(index)), ...blockEvents(entry.blocks, index)]);
+			const pending = [...indexes].sort((a, b) => a - b).flatMap((index) => [
+				...scratchEvents(index, entry.scratch.get(index)),
+				...blockEvents(entry.blocks, index),
+				...thinkingEvents(index, entry.scratch.get(index))
+			]);
 			return [...entry.task.events, ...pending];
 		},
 		subscribe(task, listener) {

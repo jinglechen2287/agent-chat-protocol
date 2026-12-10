@@ -65,4 +65,8 @@ describe("streamed text documentation", () => {
   it("explains why fragments stay out of the replay buffer", () => {
     expect(readme).toContain("are kept **out** of that buffer");
   });
+
+  it("documents thinking_delta as a fragment event", () => {
+    expect(readme).toContain("**`thinking_delta`**");
+  });
 });

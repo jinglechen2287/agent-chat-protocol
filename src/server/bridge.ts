@@ -201,6 +201,10 @@ export function createChatEventBridge(
     }
   };
 
+  const onThinkingDelta = (chunk: string): void => {
+    if (chunk) emit({ type: "thinking_delta", index: messageIndex, delta: chunk });
+  };
+
   const onAssistantText = (text: string): void => {
     for (const ev of assistantMessageEvents(readMessage(text, table, controlsValidator), settleBlocks)) emit(ev);
     // This message is now transcript content; fragments start over for the
@@ -295,6 +299,7 @@ export function createChatEventBridge(
       onSessionId: live(announceSession),
       onAssistantText: live(onAssistantText),
       onAssistantTextDelta: live(onAssistantTextDelta),
+      onThinkingDelta: live(onThinkingDelta),
       onToolUse: live(tasks.toolUse),
       onToolResult: live(tasks.toolResult),
       onBackgroundAgentUpdate: live((agent: BackgroundAgent) => {

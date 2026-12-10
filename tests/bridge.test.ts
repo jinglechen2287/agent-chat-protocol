@@ -24,7 +24,7 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
-    expect(PROTOCOL_VERSION).toBe(19);
+    expect(PROTOCOL_VERSION).toBe(20);
   });
 
   it("emits a form question that survives encoding and decoding unchanged", () => {
@@ -112,6 +112,23 @@ describe("createChatEventBridge", () => {
         { type: "assistant_text", text: "one" },
         { type: "assistant_text_delta", index: 1, delta: "two" },
         { type: "assistant_text", text: "two" },
+      ]);
+    });
+
+    it("emits thinking_delta with the current message index, skips empty chunks, and stops after terminal events", () => {
+      const { events, emit } = collect();
+      const bridge = createChatEventBridge(emit);
+      bridge.callbacks.onThinkingDelta("step 1");
+      bridge.callbacks.onThinkingDelta("");
+      bridge.callbacks.onAssistantText("one");
+      bridge.callbacks.onThinkingDelta("step 2");
+      bridge.finish({ exitCode: 0 });
+      bridge.callbacks.onThinkingDelta("late");
+      expect(events).toEqual([
+        { type: "thinking_delta", index: 0, delta: "step 1" },
+        { type: "assistant_text", text: "one" },
+        { type: "thinking_delta", index: 1, delta: "step 2" },
+        { type: "done", exitCode: 0 },
       ]);
     });
 

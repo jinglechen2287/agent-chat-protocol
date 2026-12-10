@@ -15,7 +15,7 @@ import type { ViewComponent, ViewSpec } from "./view";
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-export const PROTOCOL_VERSION = 19;
+export const PROTOCOL_VERSION = 20;
 
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
@@ -175,6 +175,19 @@ export type ChatStreamEvent =
    * `assistant_text` with no preceding fragments at all.
    */
   | { type: "assistant_text_delta"; index: number; delta: string }
+  /**
+   * A fragment of the model's reasoning while working on assistant message
+   * `index` (counted from 0, matching `assistant_text_delta`).
+   *
+   * Fragments are best-effort and never transcript content: they are not
+   * persisted, a turn may emit none at all (for example on non-reasoning
+   * models), and replay holds only the current in-progress reasoning phase.
+   * Clients MAY show a live reasoning indicator or a collapsible thought
+   * preview, and MUST treat any subsequent non-metadata event (prose, tool
+   * call, media, block, or terminal event) as ending the current reasoning
+   * phase.
+   */
+  | { type: "thinking_delta"; index: number; delta: string }
   /**
    * The agent invoked a tool. Clients MUST show at least `name` inline in the
    * transcript and preserve every event in stream order relative to assistant

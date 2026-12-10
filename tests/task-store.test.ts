@@ -333,6 +333,105 @@ describe("createTaskStore", () => {
     });
   });
 
+  describe("thinking_delta fragments", () => {
+    it("coalesces thinking_delta in scratch outside task.events", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, { type: "thinking_delta", index: 0, delta: "step 1 " });
+      store.push(task, { type: "thinking_delta", index: 0, delta: "step 2" });
+      expect(task.events).toEqual([]);
+      expect(store.replay(task)).toEqual([
+        { type: "thinking_delta", index: 0, delta: "step 1 step 2" },
+      ]);
+    });
+
+    it("clears thinking scratch when prose, view_line, html_delta, tool_use, media, block_start, assistant_text, or done arrive", () => {
+      const cases: Array<{ name: string; next: ChatStreamEvent; expected: ChatStreamEvent[] }> = [
+        {
+          name: "assistant_text_delta",
+          next: { type: "assistant_text_delta", index: 0, delta: "Hello" },
+          expected: [{ type: "assistant_text_delta", index: 0, delta: "Hello" }],
+        },
+        {
+          name: "view_line",
+          next: { type: "view_line", index: 0, component: { id: "t1", type: "Text", value: "hi" } },
+          expected: [{ type: "view_line", index: 0, component: { id: "t1", type: "Text", value: "hi" } }],
+        },
+        {
+          name: "html_delta",
+          next: { type: "html_delta", index: 0, delta: "<p>hi</p>\n" },
+          expected: [{ type: "html_delta", index: 0, delta: "<p>hi</p>\n" }],
+        },
+        {
+          name: "tool_use",
+          next: { type: "tool_use", name: "Read" },
+          expected: [{ type: "tool_use", name: "Read" }],
+        },
+        {
+          name: "media",
+          next: { type: "media", attachments: [{ id: "m1", name: "a.png", mimeType: "image/png", size: 10 }] },
+          expected: [{ type: "media", attachments: [{ id: "m1", name: "a.png", mimeType: "image/png", size: 10 }] }],
+        },
+        {
+          name: "block_start",
+          next: { type: "block_start", id: "block-1", name: "agent-chart", index: 0 },
+          expected: [{ type: "block_start", id: "block-1", name: "agent-chart", index: 0 }],
+        },
+        {
+          name: "user_message",
+          next: { type: "user_message", text: "steer", steerId: "s1", turnId: "t1", mode: "edit", ts: 1 },
+          expected: [{ type: "user_message", text: "steer", steerId: "s1", turnId: "t1", mode: "edit", ts: 1 }],
+        },
+        {
+          name: "assistant_text",
+          next: { type: "assistant_text", text: "Done." },
+          expected: [{ type: "assistant_text", text: "Done." }],
+        },
+        {
+          name: "done",
+          next: { type: "done", exitCode: 0 },
+          expected: [{ type: "done", exitCode: 0 }],
+        },
+      ];
+      for (const { next, expected } of cases) {
+        const store = createTaskStore();
+        const task = store.create("t1");
+        store.push(task, { type: "thinking_delta", index: 0, delta: "pondering" });
+        store.push(task, next);
+        expect(store.replay(task)).toEqual(expected);
+      }
+    });
+
+    it("replays assistant_text_delta before thinking_delta when thinking follows prose at the same index", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      store.push(task, { type: "assistant_text_delta", index: 0, delta: "Part 1. " });
+      store.push(task, { type: "thinking_delta", index: 0, delta: "checking more" });
+      expect(store.replay(task)).toEqual([
+        { type: "assistant_text_delta", index: 0, delta: "Part 1. " },
+        { type: "thinking_delta", index: 0, delta: "checking more" },
+      ]);
+    });
+
+    it("clears thinking on block_delta and replays thinking_delta after block_delta when reasoning resumes", () => {
+      const store = createTaskStore();
+      const task = store.create("t1");
+      const blockStart: ChatStreamEvent = { type: "block_start", id: "block-1", name: "agent-chart", index: 0 };
+      const blockDelta: ChatStreamEvent = { type: "block_delta", id: "block-1", delta: "line 1\n" };
+      store.push(task, blockStart);
+      store.push(task, { type: "thinking_delta", index: 0, delta: "early" });
+      store.push(task, blockDelta);
+      expect(store.replay(task)).toEqual([blockStart, blockDelta]);
+
+      store.push(task, { type: "thinking_delta", index: 0, delta: "after block delta" });
+      expect(store.replay(task)).toEqual([
+        blockStart,
+        blockDelta,
+        { type: "thinking_delta", index: 0, delta: "after block delta" },
+      ]);
+    });
+  });
+
   it("leaves no prose to replay after a message of only an over-cap block", () => {
     const store = createTaskStore();
     const task = store.create("t1");

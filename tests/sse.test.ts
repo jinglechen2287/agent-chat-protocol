@@ -152,6 +152,25 @@ describe("mapSseToChatEvent", () => {
     }
   });
 
+  it("maps thinking_delta", () => {
+    expect(
+      mapSseToChatEvent({ event: "thinking_delta", data: { index: 1, delta: "checking" } }),
+    ).toEqual({ type: "thinking_delta", index: 1, delta: "checking" });
+  });
+
+  it("rejects thinking_delta without a valid index or delta", () => {
+    for (const data of [
+      { index: -1, delta: "x" },
+      { index: 1.5, delta: "x" },
+      { index: "0", delta: "x" },
+      { delta: "x" },
+      { index: 0 },
+      { index: 0, delta: 7 },
+    ]) {
+      expect(mapSseToChatEvent({ event: "thinking_delta", data })).toBeNull();
+    }
+  });
+
   it("maps tool_use with optional summary and details", () => {
     expect(mapSseToChatEvent({ event: "tool_use", data: { name: "Bash" } })).toEqual(
       { type: "tool_use", name: "Bash" },

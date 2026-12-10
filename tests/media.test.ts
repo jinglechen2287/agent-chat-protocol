@@ -28,7 +28,7 @@ describe("media event", () => {
       caption: "HRV over the past 7 days",
     };
     expect(isTerminalEvent(ev)).toBe(false);
-    expect(PROTOCOL_VERSION).toBe(19);
+    expect(PROTOCOL_VERSION).toBe(20);
     const frames = parseSseBuffer(encodeChatEvent(ev)).events;
     expect(frames).toHaveLength(1);
     expect(mapSseToChatEvent(frames[0]!)).toEqual(ev);
