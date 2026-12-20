@@ -47,6 +47,38 @@ describe("parseQuestionBlock", () => {
     }
   });
 
+  it("reads options written as a native question tool's label objects", () => {
+    const raw = block(
+      "agent-question",
+      JSON.stringify({
+        questions: [
+          {
+            question: "How far should the removal go?",
+            header: "Removal scope",
+            options: [
+              { label: " Everything ", description: "Remove hooks and their settings" },
+              { label: "Everything" },
+              "Just the hooks",
+              { description: "No label" },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(parseQuestionBlock(raw)).toEqual({
+      text: "",
+      question: { question: "How far should the removal go?", options: ["Everything", "Just the hooks"] },
+    });
+  });
+
+  it.each(["multiple", "multiSelect"])("reads a native question tool's %s flag as multi", (flag) => {
+    const ask = (on: unknown) =>
+      parseQuestionBlock(block("agent-question", JSON.stringify({ question: "Q?", options: [{ label: "A" }, { label: "B" }], [flag]: on }))).question;
+    expect(ask(true)?.multi).toBe(true);
+    expect(ask(false)).toEqual({ question: "Q?", options: ["A", "B"] });
+    expect(ask("yes")).toBeNull();
+  });
+
   it("skips blank and non-string options and caps at eight", () => {
     const options = JSON.stringify([
       "A",

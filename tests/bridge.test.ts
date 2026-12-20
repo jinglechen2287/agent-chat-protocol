@@ -24,7 +24,7 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
-    expect(PROTOCOL_VERSION).toBe(21);
+    expect(PROTOCOL_VERSION).toBe(22);
   });
 
   it("emits a form question that survives encoding and decoding unchanged", () => {
@@ -115,38 +115,111 @@ describe("createChatEventBridge", () => {
       ]);
     });
 
-    it("emits thinking_delta with the current message index, flushes durable thinking before phase changes and finish, skips empty chunks, and stops after terminal events", () => {
+    /** A clock that moves only when told. */
+    const clock = (at = 1_000) => ({ now: () => at, tick: (ms: number) => { at += ms; } });
+
+    it("opens a step at its first text, times it, and closes it into thinking before phase changes and finish", () => {
       const { events, emit } = collect();
-      const bridge = createChatEventBridge(emit);
+      const { now, tick } = clock();
+      const bridge = createChatEventBridge(emit, { now });
       bridge.callbacks.onThinkingDelta("step 1");
       bridge.callbacks.onThinkingDelta("");
+      tick(500);
       bridge.callbacks.onAssistantText("one");
       bridge.callbacks.onThinkingDelta("step ");
       bridge.callbacks.onThinkingDelta("2");
+      tick(1_500);
       bridge.callbacks.onToolUse({ callId: "c1", name: "Read", summary: "a.ts", input: {} });
       bridge.callbacks.onThinkingDelta("wrap up");
       bridge.callbacks.onAssistantTextDelta("Hello");
       bridge.callbacks.onAssistantText("Hello");
+      tick(1);
       bridge.callbacks.onThinkingDelta("trailing");
       bridge.finish({ exitCode: 0 });
-      bridge.finish({ exitCode: 0 });
+      bridge.callbacks.onThinkingStart();
       bridge.callbacks.onThinkingDelta("late");
+      bridge.callbacks.onThinkingEnd();
       expect(events).toEqual([
+        { type: "thinking_started", index: 0, startedAt: 1_000 },
         { type: "thinking_delta", index: 0, delta: "step 1" },
-        { type: "thinking", text: "step 1" },
+        { type: "thinking", text: "step 1", startedAt: 1_000, durationMs: 500 },
         { type: "assistant_text", text: "one" },
+        { type: "thinking_started", index: 1, startedAt: 1_500 },
         { type: "thinking_delta", index: 1, delta: "step " },
         { type: "thinking_delta", index: 1, delta: "2" },
-        { type: "thinking", text: "step 2" },
+        { type: "thinking", text: "step 2", startedAt: 1_500, durationMs: 1_500 },
         { type: "tool_use", name: "Read", summary: "a.ts", details: [{ label: "File", value: "a.ts" }] },
+        { type: "thinking_started", index: 1, startedAt: 3_000 },
         { type: "thinking_delta", index: 1, delta: "wrap up" },
-        { type: "thinking", text: "wrap up" },
+        { type: "thinking", text: "wrap up", startedAt: 3_000, durationMs: 0 },
         { type: "assistant_text_delta", index: 1, delta: "Hello" },
         { type: "assistant_text", text: "Hello" },
+        { type: "thinking_started", index: 2, startedAt: 3_001 },
         { type: "thinking_delta", index: 2, delta: "trailing" },
-        { type: "thinking", text: "trailing" },
+        { type: "thinking", text: "trailing", startedAt: 3_001, durationMs: 0 },
         { type: "done", exitCode: 0 },
       ]);
+    });
+
+    it("reports a step whose agent shares no text, and ends it when the agent says so, not at the next output", () => {
+      const { events, emit } = collect();
+      const { now, tick } = clock();
+      const bridge = createChatEventBridge(emit, { now });
+      bridge.callbacks.onThinkingStart();
+      bridge.callbacks.onThinkingStart();
+      tick(4_000);
+      bridge.callbacks.onThinkingEnd();
+      bridge.callbacks.onThinkingEnd();
+      tick(90_000);
+      bridge.callbacks.onToolUse({ callId: "c1", name: "Write", input: {} });
+      expect(events).toEqual([
+        { type: "thinking_started", index: 0, startedAt: 1_000 },
+        { type: "thinking", text: "", startedAt: 1_000, durationMs: 4_000 },
+        { type: "tool_use", name: "Write" },
+      ]);
+    });
+
+    it("gives every step of a turn its own start, though the clock stands still or runs back", () => {
+      const { events, emit } = collect();
+      const { now, tick } = clock();
+      const bridge = createChatEventBridge(emit, { now });
+      for (const ms of [0, 0, -500]) {
+        tick(ms);
+        bridge.callbacks.onThinkingStart();
+        bridge.callbacks.onThinkingEnd();
+      }
+      expect(events.flatMap((e) => (e.type === "thinking" ? [[e.startedAt, e.durationMs]] : []))).toEqual([[1_000, 0], [1_001, 0], [1_002, 0]]);
+    });
+
+    it("ends a step at the reply's first piece, though that piece is a card held back until it is whole", () => {
+      const { events, emit } = collect();
+      const { now, tick } = clock();
+      const bridge = createChatEventBridge(emit, { now });
+      bridge.callbacks.onThinkingDelta("Ask");
+      tick(2_000);
+      bridge.callbacks.onAssistantTextDelta("```agent-question\n");
+      expect(events.at(-1)).toEqual({ type: "thinking", text: "Ask", startedAt: 1_000, durationMs: 2_000 });
+    });
+
+    it("times a step by the clock's own reading, though its start was moved past the last one's", () => {
+      const { events, emit } = collect();
+      const { now, tick } = clock();
+      const bridge = createChatEventBridge(emit, { now });
+      bridge.callbacks.onThinkingStart();
+      bridge.callbacks.onThinkingEnd();
+      tick(-500);
+      bridge.callbacks.onThinkingStart();
+      tick(400);
+      bridge.callbacks.onThinkingEnd();
+      expect(events.at(-1)).toEqual({ type: "thinking", text: "", startedAt: 1_001, durationMs: 400 });
+    });
+
+    it("survives encoding and decoding", () => {
+      const { events, emit } = collect();
+      const bridge = createChatEventBridge(emit);
+      bridge.callbacks.onThinkingStart();
+      bridge.callbacks.onThinkingEnd();
+      expect(events.map((event) => mapSseToChatEvent(parseSseBuffer(encodeChatEvent(event)).events[0]!))).toEqual(events);
     });
 
     it("flushes thinking on onToolUse even when TaskCreate emission waits for onToolResult", () => {

@@ -164,6 +164,20 @@ describe("mapSseToChatEvent", () => {
     ).toEqual({ type: "thinking", text: "**Checking**" });
     expect(mapSseToChatEvent({ event: "thinking", data: {} })).toBeNull();
     expect(mapSseToChatEvent({ event: "thinking", data: { text: 42 } })).toBeNull();
+    expect(
+      mapSseToChatEvent({ event: "thinking", data: { text: "", startedAt: 5, durationMs: 0 } }),
+    ).toEqual({ type: "thinking", text: "", startedAt: 5, durationMs: 0 });
+    expect(
+      mapSseToChatEvent({ event: "thinking", data: { text: "a", startedAt: "5", durationMs: -1 } }),
+    ).toEqual({ type: "thinking", text: "a" });
+  });
+
+  it("maps thinking_started and rejects one without an index or a start", () => {
+    expect(
+      mapSseToChatEvent({ event: "thinking_started", data: { index: 1, startedAt: 5 } }),
+    ).toEqual({ type: "thinking_started", index: 1, startedAt: 5 });
+    expect(mapSseToChatEvent({ event: "thinking_started", data: { index: 1 } })).toBeNull();
+    expect(mapSseToChatEvent({ event: "thinking_started", data: { index: -1, startedAt: 5 } })).toBeNull();
   });
 
   it("rejects thinking_delta without a valid index or delta", () => {

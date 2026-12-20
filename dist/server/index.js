@@ -1,4 +1,4 @@
-import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-C_5iwQSy.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-CVyyjhF9.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -608,7 +608,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 21
+			protocolVersion: 22
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -620,16 +620,37 @@ function createChatEventBridge(emit, options = {}) {
 	const controlsValidator = options.controlsValidator ?? validateControls;
 	const textStream = createTextDeltaStream(table);
 	let messageIndex = 0;
-	let thinkingBuffer = "";
-	/** Closes the current reasoning phase into a durable `thinking` event before
-	* prose, tool calls, compaction, or the terminal event. */
+	const now = options.now ?? Date.now;
+	/** The reasoning phase under way. */
+	let thinking;
+	let lastThinkingStart = -Infinity;
+	/** Opens a reasoning phase, unless one is open. Each start is later than the last, so `startedAt` names one phase of the turn. */
+	const openThinking = () => {
+		if (thinking) return thinking;
+		const openedAt = now();
+		lastThinkingStart = Math.max(openedAt, lastThinkingStart + 1);
+		thinking = {
+			text: "",
+			startedAt: lastThinkingStart,
+			openedAt
+		};
+		emit({
+			type: "thinking_started",
+			index: messageIndex,
+			startedAt: thinking.startedAt
+		});
+		return thinking;
+	};
+	/** Closes the reasoning phase under way into a durable `thinking` event: when the runner says it ended, else before prose, tool calls, compaction, or the terminal event. */
 	const flushThinking = () => {
-		if (terminal || !thinkingBuffer) return;
-		const text = thinkingBuffer;
-		thinkingBuffer = "";
+		if (terminal || !thinking) return;
+		const { text, startedAt, openedAt } = thinking;
+		thinking = void 0;
 		emit({
 			type: "thinking",
-			text
+			text,
+			startedAt,
+			durationMs: Math.max(0, now() - openedAt)
 		});
 	};
 	let blockCount = 0;
@@ -684,8 +705,8 @@ function createChatEventBridge(emit, options = {}) {
 		return events;
 	};
 	const onAssistantTextDelta = (chunk) => {
+		if (chunk) flushThinking();
 		const { text, viewLines, htmlLines, blocks } = textStream.push(chunk);
-		if (text || htmlLines.length > 0 || viewLines.length > 0 || blocks.length > 0) flushThinking();
 		if (text) emit({
 			type: "assistant_text_delta",
 			index: messageIndex,
@@ -730,7 +751,7 @@ function createChatEventBridge(emit, options = {}) {
 	};
 	const onThinkingDelta = (chunk) => {
 		if (!chunk) return;
-		thinkingBuffer += chunk;
+		openThinking().text += chunk;
 		emit({
 			type: "thinking_delta",
 			index: messageIndex,
@@ -828,6 +849,8 @@ function createChatEventBridge(emit, options = {}) {
 			onAssistantText: live(onAssistantText),
 			onAssistantTextDelta: live(onAssistantTextDelta),
 			onThinkingDelta: live(onThinkingDelta),
+			onThinkingStart: live(() => void openThinking()),
+			onThinkingEnd: live(flushThinking),
 			onToolUse: live((info) => {
 				flushThinking();
 				tasks.toolUse(info);
@@ -917,7 +940,6 @@ function scratchFor(entry, index) {
 	if (!scratch) {
 		scratch = {
 			text: "",
-			thinking: "",
 			viewLines: [],
 			html: ""
 		};
@@ -925,61 +947,34 @@ function scratchFor(entry, index) {
 	}
 	return scratch;
 }
-/** Drops held reasoning fragments (for one message index, or across every
-* in-flight message when omitted), pruning scratch entries that become empty. */
-function clearThinking(entry, onlyIndex) {
-	const clearAt = (index, scratch) => {
-		if (!scratch.thinking) return;
-		scratch.thinking = "";
-		if (!scratch.text && scratch.viewLines.length === 0 && !scratch.html) entry.scratch.delete(index);
-	};
-	if (onlyIndex !== void 0) {
-		const scratch = entry.scratch.get(onlyIndex);
-		if (scratch) clearAt(onlyIndex, scratch);
-		return;
-	}
-	for (const [index, scratch] of entry.scratch) clearAt(index, scratch);
-}
 /** Keeps `ev` for replay: a fragment in its message's or its block's scratch, anything else in the buffer. */
 function keep(entry, ev) {
 	switch (ev.type) {
-		case "assistant_text_delta": {
-			const scratch = scratchFor(entry, ev.index);
-			scratch.text += ev.delta;
-			if (ev.delta) scratch.thinking = "";
+		case "assistant_text_delta":
+			scratchFor(entry, ev.index).text += ev.delta;
 			return;
-		}
 		case "thinking_delta":
-			scratchFor(entry, ev.index).thinking += ev.delta;
+			entry.thinking = {
+				index: ev.index,
+				text: (entry.thinking?.text ?? "") + ev.delta
+			};
 			return;
-		case "view_line": {
-			const scratch = scratchFor(entry, ev.index);
-			scratch.viewLines.push(ev);
-			scratch.thinking = "";
+		case "view_line":
+			scratchFor(entry, ev.index).viewLines.push(ev);
 			return;
-		}
-		case "html_delta": {
-			const scratch = scratchFor(entry, ev.index);
-			scratch.html += ev.delta;
-			scratch.thinking = "";
+		case "html_delta":
+			scratchFor(entry, ev.index).html += ev.delta;
 			return;
-		}
 		case "block_delta": {
 			const block = entry.blocks.get(ev.id);
-			if (block) {
-				block.content += ev.delta;
-				if (ev.delta) clearThinking(entry, block.index);
-			}
+			if (block) block.content += ev.delta;
 			return;
 		}
+		case "thinking_started":
 		case "thinking":
-		case "tool_use":
-		case "media":
-		case "user_message":
-			clearThinking(entry);
+			entry.thinking = void 0;
 			break;
 		case "block_start":
-			clearThinking(entry);
 			entry.blocks.set(ev.id, {
 				index: ev.index,
 				content: ""
@@ -995,10 +990,13 @@ function keep(entry, ev) {
 		}
 	}
 	if (COMPLETES_MESSAGE.has(ev.type) || isTerminalEvent(ev)) entry.scratch.clear();
-	if (isTerminalEvent(ev)) entry.blocks.clear();
+	if (isTerminalEvent(ev)) {
+		entry.blocks.clear();
+		entry.thinking = void 0;
+	}
 	entry.task.events.push(ev);
 }
-/** One message's non-thinking scratch as the events that rebuild it. */
+/** One message's scratch as the events that rebuild it. */
 function scratchEvents(index, scratch) {
 	if (!scratch) return [];
 	const events = [];
@@ -1014,15 +1012,6 @@ function scratchEvents(index, scratch) {
 		delta: scratch.html
 	});
 	return events;
-}
-/** The active reasoning scratch for `index`, emitted after text/view/html/block
-* deltas so a reasoning phase that began after them replays in live order. */
-function thinkingEvents(index, scratch) {
-	return scratch?.thinking ? [{
-		type: "thinking_delta",
-		index,
-		delta: scratch.thinking
-	}] : [];
 }
 /** The open blocks of message `index` as the deltas that rebuild them. */
 function blockEvents(blocks, index) {
@@ -1083,12 +1072,17 @@ function createTaskStore(options = {}) {
 			if (!entry) return [...task.events];
 			const indexes = new Set(entry.scratch.keys());
 			for (const block of entry.blocks.values()) indexes.add(block.index);
-			const pending = [...indexes].sort((a, b) => a - b).flatMap((index) => [
-				...scratchEvents(index, entry.scratch.get(index)),
-				...blockEvents(entry.blocks, index),
-				...thinkingEvents(index, entry.scratch.get(index))
-			]);
-			return [...entry.task.events, ...pending];
+			const pending = [...indexes].sort((a, b) => a - b).flatMap((index) => [...scratchEvents(index, entry.scratch.get(index)), ...blockEvents(entry.blocks, index)]);
+			const { thinking } = entry;
+			return [
+				...entry.task.events,
+				...pending,
+				...thinking ? [{
+					type: "thinking_delta",
+					index: thinking.index,
+					delta: thinking.text
+				}] : []
+			];
 		},
 		subscribe(task, listener) {
 			const entry = entryOf(task);
@@ -1104,6 +1098,7 @@ function createTaskStore(options = {}) {
 			entry.task.done = true;
 			entry.scratch.clear();
 			entry.blocks.clear();
+			entry.thinking = void 0;
 			const timer = setTimeout(() => {
 				entries.delete(task.id);
 			}, completeOptions.ttlMs ?? defaultTtl);

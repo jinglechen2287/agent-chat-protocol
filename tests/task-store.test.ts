@@ -345,60 +345,56 @@ describe("createTaskStore", () => {
       ]);
     });
 
-    it("clears thinking scratch when prose, view_line, html_delta, tool_use, media, block_start, assistant_text, or done arrive", () => {
-      const cases: Array<{ name: string; next: ChatStreamEvent; expected: ChatStreamEvent[] }> = [
-        {
-          name: "assistant_text_delta",
-          next: { type: "assistant_text_delta", index: 0, delta: "Hello" },
-          expected: [{ type: "assistant_text_delta", index: 0, delta: "Hello" }],
-        },
-        {
-          name: "view_line",
-          next: { type: "view_line", index: 0, component: { id: "t1", type: "Text", value: "hi" } },
-          expected: [{ type: "view_line", index: 0, component: { id: "t1", type: "Text", value: "hi" } }],
-        },
-        {
-          name: "html_delta",
-          next: { type: "html_delta", index: 0, delta: "<p>hi</p>\n" },
-          expected: [{ type: "html_delta", index: 0, delta: "<p>hi</p>\n" }],
-        },
-        {
-          name: "tool_use",
-          next: { type: "tool_use", name: "Read" },
-          expected: [{ type: "tool_use", name: "Read" }],
-        },
-        {
-          name: "media",
-          next: { type: "media", attachments: [{ id: "m1", name: "a.png", mimeType: "image/png", size: 10 }] },
-          expected: [{ type: "media", attachments: [{ id: "m1", name: "a.png", mimeType: "image/png", size: 10 }] }],
-        },
-        {
-          name: "block_start",
-          next: { type: "block_start", id: "block-1", name: "agent-chart", index: 0 },
-          expected: [{ type: "block_start", id: "block-1", name: "agent-chart", index: 0 }],
-        },
-        {
-          name: "user_message",
-          next: { type: "user_message", text: "steer", steerId: "s1", turnId: "t1", mode: "edit", ts: 1 },
-          expected: [{ type: "user_message", text: "steer", steerId: "s1", turnId: "t1", mode: "edit", ts: 1 }],
-        },
-        {
-          name: "assistant_text",
-          next: { type: "assistant_text", text: "Done." },
-          expected: [{ type: "assistant_text", text: "Done." }],
-        },
-        {
-          name: "done",
-          next: { type: "done", exitCode: 0 },
-          expected: [{ type: "done", exitCode: 0 }],
-        },
+    const step: ChatStreamEvent[] = [
+      { type: "thinking_started", index: 0, startedAt: 1 },
+      { type: "thinking_delta", index: 0, delta: "pondering" },
+    ];
+
+    it("drops a step's text when the step ends, another starts, or the turn does", () => {
+      const ends: ChatStreamEvent[] = [
+        { type: "thinking", text: "pondering", startedAt: 1, durationMs: 1 },
+        { type: "thinking_started", index: 0, startedAt: 2 },
+        { type: "done", exitCode: 0 },
       ];
-      for (const { next, expected } of cases) {
+      for (const end of ends) {
         const store = createTaskStore();
         const task = store.create("t1");
-        store.push(task, { type: "thinking_delta", index: 0, delta: "pondering" });
-        store.push(task, next);
-        expect(store.replay(task)).toEqual(expected);
+        for (const ev of [...step, end]) store.push(task, ev);
+        expect(store.replay(task)).toEqual([step[0], end]);
+      }
+    });
+
+    it("keeps a step's text through what the host adds while the agent thinks, so a reattaching client has all of it", () => {
+      const added: ChatStreamEvent[] = [
+        { type: "user_message", text: "steer", steerId: "s1", turnId: "t1", mode: "edit", ts: 1 },
+        { type: "tool_use", name: "Copy folder" },
+        { type: "context_usage", contextTokens: 1 },
+      ];
+      for (const event of added) {
+        const store = createTaskStore();
+        const task = store.create("t1");
+        for (const ev of [...step, event]) store.push(task, ev);
+        store.push(task, { type: "thinking_delta", index: 0, delta: " on" });
+        expect(store.replay(task)).toEqual([step[0], event, { type: "thinking_delta", index: 0, delta: "pondering on" }]);
+      }
+    });
+
+    it("has nothing of a finished step left to replay once the bridge moves on to prose, a block or a call", () => {
+      const moves: ((bridge: ReturnType<typeof createChatEventBridge>) => void)[] = [
+        (bridge) => bridge.callbacks.onAssistantTextDelta("Hello"),
+        (bridge) => bridge.callbacks.onAssistantTextDelta("```agent-chart\nline\n"),
+        (bridge) => bridge.callbacks.onAssistantText("Hello"),
+        (bridge) => bridge.callbacks.onToolUse({ callId: "c1", name: "Read", input: {} }),
+      ];
+      for (const move of moves) {
+        const store = createTaskStore();
+        const task = store.create("t1");
+        const bridge = createChatEventBridge((ev) => store.push(task, ev), { blocks: [{ name: "agent-chart", maxBytes: 64 }] });
+        bridge.callbacks.onThinkingDelta("pondering");
+        move(bridge);
+        const replayed = store.replay(task).map((ev) => ev.type);
+        expect(replayed).not.toContain("thinking_delta");
+        expect(replayed.slice(0, 2)).toEqual(["thinking_started", "thinking"]);
       }
     });
 
@@ -410,24 +406,6 @@ describe("createTaskStore", () => {
       expect(store.replay(task)).toEqual([
         { type: "assistant_text_delta", index: 0, delta: "Part 1. " },
         { type: "thinking_delta", index: 0, delta: "checking more" },
-      ]);
-    });
-
-    it("clears thinking on block_delta and replays thinking_delta after block_delta when reasoning resumes", () => {
-      const store = createTaskStore();
-      const task = store.create("t1");
-      const blockStart: ChatStreamEvent = { type: "block_start", id: "block-1", name: "agent-chart", index: 0 };
-      const blockDelta: ChatStreamEvent = { type: "block_delta", id: "block-1", delta: "line 1\n" };
-      store.push(task, blockStart);
-      store.push(task, { type: "thinking_delta", index: 0, delta: "early" });
-      store.push(task, blockDelta);
-      expect(store.replay(task)).toEqual([blockStart, blockDelta]);
-
-      store.push(task, { type: "thinking_delta", index: 0, delta: "after block delta" });
-      expect(store.replay(task)).toEqual([
-        blockStart,
-        blockDelta,
-        { type: "thinking_delta", index: 0, delta: "after block delta" },
       ]);
     });
 

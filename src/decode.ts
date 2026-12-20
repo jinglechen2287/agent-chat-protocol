@@ -84,8 +84,19 @@ const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
     isIndex(index) && typeof delta === "string"
       ? { type: "assistant_text_delta", index, delta }
       : null,
-  thinking: ({ text }) =>
-    typeof text === "string" ? { type: "thinking", text } : null,
+  thinking_started: ({ index, startedAt }) =>
+    isIndex(index) && isFiniteNumber(startedAt)
+      ? { type: "thinking_started", index, startedAt }
+      : null,
+  thinking: ({ text, startedAt, durationMs }) =>
+    typeof text === "string"
+      ? {
+          type: "thinking",
+          text,
+          ...(isFiniteNumber(startedAt) ? { startedAt } : {}),
+          ...(isFiniteNumber(durationMs) && durationMs >= 0 ? { durationMs } : {}),
+        }
+      : null,
   thinking_delta: ({ index, delta }) =>
     isIndex(index) && typeof delta === "string"
       ? { type: "thinking_delta", index, delta }

@@ -100,8 +100,10 @@ export function validateQuestionList(value: unknown): QuestionItem[] | null {
  * One question, trimmed and bounded: a non-empty question of at most
  * {@link MAX_QUESTION_LENGTH}, at least one option, unique options after
  * trimming, at most {@link MAX_OPTIONS}, and a boolean `multi` when set.
- * Non-string, blank and over-length options are skipped. Shared with the wire
- * decoder.
+ * Options with no label, blank and over-length ones are skipped. Shared with
+ * the wire decoder.
+ *
+ * An agent whose CLI has a question tool of its own often writes that tool's shape here, so it is read too: `{ label, description }` options give their label, and `multiple` (OpenCode) or `multiSelect` (Claude) stands in for `multi`.
  */
 export function validateQuestionItem(entry: unknown): QuestionItem | null {
   if (!isRecord(entry)) return null;
@@ -109,14 +111,16 @@ export function validateQuestionItem(entry: unknown): QuestionItem | null {
   if (typeof obj.question !== "string") return null;
   const question = obj.question.trim();
   if (!question || question.length > MAX_QUESTION_LENGTH) return null;
-  if (obj.multi !== undefined && typeof obj.multi !== "boolean") return null;
+  const multi = [obj.multi, obj.multiple, obj.multiSelect].find((flag) => flag !== undefined);
+  if (multi !== undefined && typeof multi !== "boolean") return null;
 
   if (!Array.isArray(obj.options)) return null;
   const options: string[] = [];
   const seen = new Set<string>();
   for (const opt of obj.options) {
-    if (typeof opt !== "string") continue;
-    const trimmed = opt.trim();
+    const label = isRecord(opt) ? opt.label : opt;
+    if (typeof label !== "string") continue;
+    const trimmed = label.trim();
     if (trimmed && trimmed.length <= MAX_OPTION_LENGTH && !seen.has(trimmed)) {
       seen.add(trimmed);
       options.push(trimmed);
@@ -127,7 +131,7 @@ export function validateQuestionItem(entry: unknown): QuestionItem | null {
   // reply is always the other answer. With none, the block isn't a question.
   if (options.length < 1) return null;
 
-  return obj.multi === true ? { question, options, multi: true } : { question, options };
+  return multi === true ? { question, options, multi: true } : { question, options };
 }
 
 /** Text on one line: line breaks and runs of spaces become one space. */

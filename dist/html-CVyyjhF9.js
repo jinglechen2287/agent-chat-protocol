@@ -83,7 +83,7 @@ function toChatTitleMessages(messages, limit = 12, project) {
 * Version of this event contract. Servers include it on `session_started` so
 * clients replaying buffered events across a deploy can detect skew.
 */
-const PROTOCOL_VERSION = 21;
+const PROTOCOL_VERSION = 22;
 /** True for the three events that end a turn's stream: `done`, `aborted`,
 * `error`. After one of these, no further events arrive for the turn. */
 function isTerminalEvent(ev) {
@@ -486,8 +486,10 @@ function validateQuestionList(value) {
 * One question, trimmed and bounded: a non-empty question of at most
 * {@link MAX_QUESTION_LENGTH}, at least one option, unique options after
 * trimming, at most {@link MAX_OPTIONS}, and a boolean `multi` when set.
-* Non-string, blank and over-length options are skipped. Shared with the wire
-* decoder.
+* Options with no label, blank and over-length ones are skipped. Shared with
+* the wire decoder.
+*
+* An agent whose CLI has a question tool of its own often writes that tool's shape here, so it is read too: `{ label, description }` options give their label, and `multiple` (OpenCode) or `multiSelect` (Claude) stands in for `multi`.
 */
 function validateQuestionItem(entry) {
 	if (!isRecord(entry)) return null;
@@ -495,13 +497,19 @@ function validateQuestionItem(entry) {
 	if (typeof obj.question !== "string") return null;
 	const question = obj.question.trim();
 	if (!question || question.length > MAX_QUESTION_LENGTH) return null;
-	if (obj.multi !== void 0 && typeof obj.multi !== "boolean") return null;
+	const multi = [
+		obj.multi,
+		obj.multiple,
+		obj.multiSelect
+	].find((flag) => flag !== void 0);
+	if (multi !== void 0 && typeof multi !== "boolean") return null;
 	if (!Array.isArray(obj.options)) return null;
 	const options = [];
 	const seen = /* @__PURE__ */ new Set();
 	for (const opt of obj.options) {
-		if (typeof opt !== "string") continue;
-		const trimmed = opt.trim();
+		const label = isRecord(opt) ? opt.label : opt;
+		if (typeof label !== "string") continue;
+		const trimmed = label.trim();
 		if (trimmed && trimmed.length <= MAX_OPTION_LENGTH && !seen.has(trimmed)) {
 			seen.add(trimmed);
 			options.push(trimmed);
@@ -509,7 +517,7 @@ function validateQuestionItem(entry) {
 		if (options.length >= MAX_OPTIONS) break;
 	}
 	if (options.length < 1) return null;
-	return obj.multi === true ? {
+	return multi === true ? {
 		question,
 		options,
 		multi: true
@@ -1274,4 +1282,4 @@ function parseHtmlBlock(raw) {
 //#endregion
 export { BLOCK_KINDS as A, isTerminalEvent as B, isFiniteNumber as C, isRecord as D, isPositiveIndex as E, findLine as F, normalizeChatTitle as G, CHAT_TITLE_MAX_LENGTH as H, openingFence as I, truncateChatTitle as J, stripCodeFence as K, utf8Length as L, closingLine as M, fenceInfo as N, memberOf as O, findClosingLine as P, withoutBlocks as R, hasText as S, isNonEmptyString as T, CHAT_TITLE_RECENT_MESSAGE_LIMIT as U, threadTitleEvent as V, fallbackChatTitle as W, parseQuestionBlock as _, parseProposedPlan as a, definedProps as b, VIEW_PROMPT as c, validateViewSpec as d, initialControlValues as f, formatQuestionAnswers as g, valuesEqual as h, decodePlan as i, closedBody as j, parseJson as k, parseViewBlock as l, validateControls as m, parseHtmlBlock as n, planTag as o, parseControlsBlock as p, toChatTitleMessages as q, parseHtmlFrameMessage as r, VIEW_CATALOG as s, HTML_SEND_MAX as t, validateViewComponent as u, validateQuestionItem as v, isIndex as w, hasOwn as x, validateQuestionList as y, PROTOCOL_VERSION as z };
 
-//# sourceMappingURL=html-C_5iwQSy.js.map
+//# sourceMappingURL=html-CVyyjhF9.js.map

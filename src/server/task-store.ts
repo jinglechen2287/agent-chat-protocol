@@ -37,9 +37,9 @@ export interface TaskStore {
   get(id: string): TurnTask | undefined;
   /** Returns the existing task when the id is already registered. */
   create(id: string): TurnTask;
-  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `thinking_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments. `thinking_delta` scratch also clears whenever `thinking`, prose, `view_line`, `html_delta`, `block_delta`, `tool_use`, `media`, `user_message`, or `block_start` arrives so only the current reasoning phase replays. `block`, `block_error` and `block_end` arrive when their message completes, so each drops that message's fragments and its own block's. The turn's terminal event drops every fragment still held. */
+  /** Notifies current subscribers of the event and keeps it for replay. A fragment (`assistant_text_delta`, `thinking_delta`, `view_line`, `html_delta`, `block_delta`) is accumulated outside the replay buffer, per message index and, for a block, per block id: a fragment per token would make every reattach replay thousands of frames to rebuild content the completed message supersedes. Every other event is appended to `task.events`. A completed message drops its fragments. A reasoning phase's `thinking_delta` text is dropped by `thinking`, the next `thinking_started` and the terminal event alone, so only the current phase replays, and all of it. `block`, `block_error` and `block_end` arrive when their message completes, so each drops that message's fragments and its own block's. The turn's terminal event drops every fragment still held. */
   push(task: TurnTask, ev: ChatStreamEvent): void;
-  /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, one `block_delta` per open block holding its body so far (in the order the blocks started), and one `thinking_delta` holding any active reasoning phase. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
+  /** Everything a (re)attaching client needs, in order: `task.events`, then for each in-flight message, by index: one `assistant_text_delta` holding its text so far, its `view_line` events in arrival order, one `html_delta` holding its html so far, and one `block_delta` per open block holding its body so far (in the order the blocks started). Last comes one `thinking_delta` holding the text of the reasoning phase under way. Empty parts are left out. A client that applies these lands where a continuously connected one already is. */
   replay(task: TurnTask): ChatStreamEvent[];
   /** Returns an unsubscribe function. A stale handle (deleted or replaced)
    * hears nothing, and its unsubscribe does nothing. */
@@ -55,7 +55,6 @@ export interface TaskStore {
 /** One in-flight message's fragments so far. */
 interface MessageScratch {
   text: string;
-  thinking: string;
   viewLines: ChatEventOf<"view_line">[];
   html: string;
 }
@@ -74,6 +73,8 @@ interface Entry {
   scratch: Map<number, MessageScratch>;
   /** Open registered blocks keyed by id, in the order they started. Each block's own last event drops it, not its message's completion: the bridge ends a message's blocks after its `assistant_text`. */
   blocks: Map<string, BlockScratch>;
+  /** The reasoning phase under way: its text so far, and the message the model is working on. */
+  thinking?: { index: number; text: string } | undefined;
   subscribers: Set<Listener>;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -106,71 +107,39 @@ function notify(entry: Entry, ev: ChatStreamEvent): void {
 function scratchFor(entry: Entry, index: number): MessageScratch {
   let scratch = entry.scratch.get(index);
   if (!scratch) {
-    scratch = { text: "", thinking: "", viewLines: [], html: "" };
+    scratch = { text: "", viewLines: [], html: "" };
     entry.scratch.set(index, scratch);
   }
   return scratch;
 }
 
-/** Drops held reasoning fragments (for one message index, or across every
- * in-flight message when omitted), pruning scratch entries that become empty. */
-function clearThinking(entry: Entry, onlyIndex?: number): void {
-  const clearAt = (index: number, scratch: MessageScratch): void => {
-    if (!scratch.thinking) return;
-    scratch.thinking = "";
-    if (!scratch.text && scratch.viewLines.length === 0 && !scratch.html) {
-      entry.scratch.delete(index);
-    }
-  };
-  if (onlyIndex !== undefined) {
-    const scratch = entry.scratch.get(onlyIndex);
-    if (scratch) clearAt(onlyIndex, scratch);
-    return;
-  }
-  for (const [index, scratch] of entry.scratch) clearAt(index, scratch);
-}
-
 /** Keeps `ev` for replay: a fragment in its message's or its block's scratch, anything else in the buffer. */
 function keep(entry: Entry, ev: ChatStreamEvent): void {
   switch (ev.type) {
-    case "assistant_text_delta": {
-      const scratch = scratchFor(entry, ev.index);
-      scratch.text += ev.delta;
-      if (ev.delta) scratch.thinking = "";
+    case "assistant_text_delta":
+      scratchFor(entry, ev.index).text += ev.delta;
       return;
-    }
     case "thinking_delta":
-      scratchFor(entry, ev.index).thinking += ev.delta;
+      entry.thinking = { index: ev.index, text: (entry.thinking?.text ?? "") + ev.delta };
       return;
-    case "view_line": {
-      const scratch = scratchFor(entry, ev.index);
-      scratch.viewLines.push(ev);
-      scratch.thinking = "";
+    case "view_line":
+      scratchFor(entry, ev.index).viewLines.push(ev);
       return;
-    }
-    case "html_delta": {
-      const scratch = scratchFor(entry, ev.index);
-      scratch.html += ev.delta;
-      scratch.thinking = "";
+    case "html_delta":
+      scratchFor(entry, ev.index).html += ev.delta;
       return;
-    }
     case "block_delta": {
       // A block the store never saw start has no message to replay under.
       const block = entry.blocks.get(ev.id);
-      if (block) {
-        block.content += ev.delta;
-        if (ev.delta) clearThinking(entry, block.index);
-      }
+      if (block) block.content += ev.delta;
       return;
     }
+    // Only a phase's own events end it: what the host adds meanwhile, such as a steer, leaves its text to replay.
+    case "thinking_started":
     case "thinking":
-    case "tool_use":
-    case "media":
-    case "user_message":
-      clearThinking(entry);
+      entry.thinking = undefined;
       break;
     case "block_start":
-      clearThinking(entry);
       entry.blocks.set(ev.id, { index: ev.index, content: "" });
       break;
     case "block":
@@ -185,11 +154,14 @@ function keep(entry: Entry, ev: ChatStreamEvent): void {
   }
   // A completed message's content is the transcript's now. After the turn's terminal event nothing is in flight, so no fragment follows it in replay.
   if (COMPLETES_MESSAGE.has(ev.type) || isTerminalEvent(ev)) entry.scratch.clear();
-  if (isTerminalEvent(ev)) entry.blocks.clear();
+  if (isTerminalEvent(ev)) {
+    entry.blocks.clear();
+    entry.thinking = undefined;
+  }
   entry.task.events.push(ev);
 }
 
-/** One message's non-thinking scratch as the events that rebuild it. */
+/** One message's scratch as the events that rebuild it. */
 function scratchEvents(index: number, scratch: MessageScratch | undefined): ChatStreamEvent[] {
   if (!scratch) return [];
   const events: ChatStreamEvent[] = [];
@@ -197,12 +169,6 @@ function scratchEvents(index: number, scratch: MessageScratch | undefined): Chat
   events.push(...scratch.viewLines);
   if (scratch.html) events.push({ type: "html_delta", index, delta: scratch.html });
   return events;
-}
-
-/** The active reasoning scratch for `index`, emitted after text/view/html/block
- * deltas so a reasoning phase that began after them replays in live order. */
-function thinkingEvents(index: number, scratch: MessageScratch | undefined): ChatStreamEvent[] {
-  return scratch?.thinking ? [{ type: "thinking_delta", index, delta: scratch.thinking }] : [];
 }
 
 /** The open blocks of message `index` as the deltas that rebuild them. */
@@ -269,9 +235,9 @@ export function createTaskStore(options: TaskStoreOptions = {}): TaskStore {
         .flatMap((index) => [
           ...scratchEvents(index, entry.scratch.get(index)),
           ...blockEvents(entry.blocks, index),
-          ...thinkingEvents(index, entry.scratch.get(index)),
         ]);
-      return [...entry.task.events, ...pending];
+      const { thinking } = entry;
+      return [...entry.task.events, ...pending, ...(thinking ? [{ type: "thinking_delta" as const, index: thinking.index, delta: thinking.text }] : [])];
     },
 
     subscribe(task, listener) {
@@ -293,6 +259,7 @@ export function createTaskStore(options: TaskStoreOptions = {}): TaskStore {
       // authoritative; nothing should replay half-written content over them.
       entry.scratch.clear();
       entry.blocks.clear();
+      entry.thinking = undefined;
       const timer = setTimeout(() => {
         entries.delete(task.id);
       }, completeOptions.ttlMs ?? defaultTtl);

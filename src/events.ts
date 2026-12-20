@@ -15,7 +15,7 @@ import type { ViewComponent, ViewSpec } from "./view";
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
@@ -176,13 +176,19 @@ export type ChatStreamEvent =
    */
   | { type: "assistant_text_delta"; index: number; delta: string }
   /**
+   * The model started a reasoning phase while working on assistant message `index`, at `startedAt` (ms since the epoch), whether or not it will share any text. The phase lasts until the next `thinking`, `thinking_started` or terminal event; nothing else ends it, since a host may add events of its own meanwhile. Replayable, so a reattaching client knows how long the phase has run. No two phases of a turn share a `startedAt`. Clients MAY show a live reasoning indicator.
+   */
+  | { type: "thinking_started"; index: number; startedAt: number }
+  /**
    * A completed reasoning phase produced by the model. Replayable and
    * persistable in stream order relative to prose and tool calls; supersedes
    * any preceding `thinking_delta` fragments. Clients MAY render it as a
    * collapsed expandable reasoning card and MUST NOT treat it as assistant
-   * reply prose.
+   * reply prose. `text` is empty when the model shares none. `startedAt` is
+   * the phase's `thinking_started`, and `durationMs` how long it lasted; both
+   * are absent from servers before protocol 22.
    */
-  | { type: "thinking"; text: string }
+  | { type: "thinking"; text: string; startedAt?: number; durationMs?: number }
   /**
    * A fragment of the model's reasoning while working on assistant message
    * `index` (counted from 0, matching `assistant_text_delta`).
@@ -191,9 +197,8 @@ export type ChatStreamEvent =
    * persisted, a turn may emit none at all (for example on non-reasoning
    * models), and replay holds only the current in-progress reasoning phase.
    * Clients MAY show a live reasoning indicator or a collapsible thought
-   * preview, and MUST discard any in-flight fragments when a `thinking` event
-   * or any subsequent non-metadata event (prose, tool call, media, block, or
-   * terminal event) arrives.
+   * preview, and MUST discard the fragments held when a `thinking`,
+   * `thinking_started` or terminal event arrives.
    */
   | { type: "thinking_delta"; index: number; delta: string }
   /**

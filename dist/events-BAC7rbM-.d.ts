@@ -564,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 21;
+declare const PROTOCOL_VERSION = 22;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -722,15 +722,27 @@ type ChatStreamEvent =
   delta: string;
 } |
 /**
+ * The model started a reasoning phase while working on assistant message `index`, at `startedAt` (ms since the epoch), whether or not it will share any text. The phase lasts until the next `thinking`, `thinking_started` or terminal event; nothing else ends it, since a host may add events of its own meanwhile. Replayable, so a reattaching client knows how long the phase has run. No two phases of a turn share a `startedAt`. Clients MAY show a live reasoning indicator.
+ */
+{
+  type: "thinking_started";
+  index: number;
+  startedAt: number;
+} |
+/**
  * A completed reasoning phase produced by the model. Replayable and
  * persistable in stream order relative to prose and tool calls; supersedes
  * any preceding `thinking_delta` fragments. Clients MAY render it as a
  * collapsed expandable reasoning card and MUST NOT treat it as assistant
- * reply prose.
+ * reply prose. `text` is empty when the model shares none. `startedAt` is
+ * the phase's `thinking_started`, and `durationMs` how long it lasted; both
+ * are absent from servers before protocol 22.
  */
 {
   type: "thinking";
   text: string;
+  startedAt?: number;
+  durationMs?: number;
 } |
 /**
  * A fragment of the model's reasoning while working on assistant message
@@ -740,9 +752,8 @@ type ChatStreamEvent =
  * persisted, a turn may emit none at all (for example on non-reasoning
  * models), and replay holds only the current in-progress reasoning phase.
  * Clients MAY show a live reasoning indicator or a collapsible thought
- * preview, and MUST discard any in-flight fragments when a `thinking` event
- * or any subsequent non-metadata event (prose, tool call, media, block, or
- * terminal event) arrives.
+ * preview, and MUST discard the fragments held when a `thinking`,
+ * `thinking_started` or terminal event arrives.
  */
 {
   type: "thinking_delta";
@@ -1075,4 +1086,4 @@ declare function threadTitleEvent(state: {
 }): ThreadTitleEvent;
 //#endregion
 export { ColorControl as A, valuesEqual as B, ParsedViewText as C, ViewSpec as D, ViewComponent as E, SelectControl as F, parseQuestionBlock as G, QuestionItem as H, SliderControl as I, ChatTitleMessage as J, CHAT_TITLE_MAX_LENGTH as K, initialControlValues as L, ControlValues as M, ControlsSpec as N, parseViewBlock as O, ParsedControlsText as P, truncateChatTitle as Q, parseControlsBlock as R, threadTitleEvent as S, VIEW_PROMPT as T, QuestionSpec as U, ParsedQuestionText as V, formatQuestionAnswers as W, normalizeChatTitle as X, fallbackChatTitle as Y, toChatTitleMessages as Z, ThreadTitleEvent as _, BackgroundAgentStatus as a, ToolTaskMetadata as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, PendingMessage as g, PROTOCOL_VERSION as h, BackgroundAgentProgress as i, Control as j, validateViewSpec as k, CompactionPhase as l, MediaAttachment as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, CHAT_TITLE_RECENT_MESSAGE_LIMIT as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolCallDetail as v, VIEW_CATALOG as w, isTerminalEvent as x, ToolPlanItem as y, validateControls as z };
-//# sourceMappingURL=events-D8SGsN9z.d.ts.map
+//# sourceMappingURL=events-BAC7rbM-.d.ts.map

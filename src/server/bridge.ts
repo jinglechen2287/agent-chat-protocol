@@ -62,10 +62,21 @@ export interface ChatEventBridgeOptions {
   builtinHtml?: boolean;
   /** Optional host formatter for tool calls (such as domain MCP or API tools). Return `undefined` (or omit `summary`/`details`) to fall back to the built-in coding-CLI projection; return `details: []` to suppress details. Exceptions are caught and fall back to the built-in projection. */
   formatToolUse?: ToolUseFormatter;
+  /** The clock reasoning steps are timed by, in ms since the epoch. Default `Date.now`. */
+  now?: () => number;
 }
 
 /** Optional per-call formatter for `tool_use` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
 export type ToolUseFormatter = (info: ToolUseInfo) => { summary?: string; details?: ToolCallDetail[] } | undefined;
+
+/** A reasoning phase under way. */
+interface ThinkingPhase {
+  text: string;
+  /** The start it is announced by, unlike any other phase's of the turn. */
+  startedAt: number;
+  /** What the clock read as it opened, which its duration counts from. */
+  openedAt: number;
+}
 
 export interface ChatEventBridge {
   /** Wire these into the runner's run options. */
@@ -138,15 +149,27 @@ export function createChatEventBridge(
   // `assistant_text` lands.
   const textStream = createTextDeltaStream(table);
   let messageIndex = 0;
-  let thinkingBuffer = "";
+  const now = options.now ?? Date.now;
+  /** The reasoning phase under way. */
+  let thinking: ThinkingPhase | undefined;
+  let lastThinkingStart = -Infinity;
 
-  /** Closes the current reasoning phase into a durable `thinking` event before
-   * prose, tool calls, compaction, or the terminal event. */
+  /** Opens a reasoning phase, unless one is open. Each start is later than the last, so `startedAt` names one phase of the turn. */
+  const openThinking = (): ThinkingPhase => {
+    if (thinking) return thinking;
+    const openedAt = now();
+    lastThinkingStart = Math.max(openedAt, lastThinkingStart + 1);
+    thinking = { text: "", startedAt: lastThinkingStart, openedAt };
+    emit({ type: "thinking_started", index: messageIndex, startedAt: thinking.startedAt });
+    return thinking;
+  };
+
+  /** Closes the reasoning phase under way into a durable `thinking` event: when the runner says it ended, else before prose, tool calls, compaction, or the terminal event. */
   const flushThinking = (): void => {
-    if (terminal || !thinkingBuffer) return;
-    const text = thinkingBuffer;
-    thinkingBuffer = "";
-    emit({ type: "thinking", text });
+    if (terminal || !thinking) return;
+    const { text, startedAt, openedAt } = thinking;
+    thinking = undefined;
+    emit({ type: "thinking", text, startedAt, durationMs: Math.max(0, now() - openedAt) });
   };
 
   // Registered blocks. Each occurrence gets an id unique within the turn; the ones the stream opened in the message being written wait here for the completed message to say how they end.
@@ -185,8 +208,9 @@ export function createChatEventBridge(
   };
 
   const onAssistantTextDelta = (chunk: string): void => {
+    // The reply has begun, whether or not this piece of it can be shown yet.
+    if (chunk) flushThinking();
     const { text, viewLines, htmlLines, blocks } = textStream.push(chunk);
-    if (text || htmlLines.length > 0 || viewLines.length > 0 || blocks.length > 0) flushThinking();
     if (text) emit({ type: "assistant_text_delta", index: messageIndex, delta: text });
     if (htmlLines.length > 0) {
       emit({ type: "html_delta", index: messageIndex, delta: htmlLines.join("") });
@@ -214,7 +238,7 @@ export function createChatEventBridge(
 
   const onThinkingDelta = (chunk: string): void => {
     if (!chunk) return;
-    thinkingBuffer += chunk;
+    openThinking().text += chunk;
     emit({ type: "thinking_delta", index: messageIndex, delta: chunk });
   };
 
@@ -315,6 +339,8 @@ export function createChatEventBridge(
       onAssistantText: live(onAssistantText),
       onAssistantTextDelta: live(onAssistantTextDelta),
       onThinkingDelta: live(onThinkingDelta),
+      onThinkingStart: live(() => void openThinking()),
+      onThinkingEnd: live(flushThinking),
       onToolUse: live((info: ToolUseInfo) => {
         flushThinking();
         tasks.toolUse(info);

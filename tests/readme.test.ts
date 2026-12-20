@@ -69,5 +69,6 @@ describe("streamed text documentation", () => {
   it("documents thinking and thinking_delta", () => {
     expect(readme).toContain("**`thinking`**");
     expect(readme).toContain("**`thinking_delta`**");
+    expect(readme).toContain("**`thinking_started`**");
   });
 });
