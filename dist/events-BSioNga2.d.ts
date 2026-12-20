@@ -564,7 +564,7 @@ declare const VIEW_PROMPT: string;
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-declare const PROTOCOL_VERSION = 22;
+declare const PROTOCOL_VERSION = 23;
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
 interface ToolCallDetail {
@@ -770,11 +770,22 @@ type ChatStreamEvent =
  */
 {
   type: "tool_use";
+  traceId?: number;
+  nestedToolNames?: string[];
   name: string;
   summary?: string;
   details?: ToolCallDetail[];
   task?: ToolTaskMetadata;
   plan?: ToolPlanItem[];
+} |
+/** Replace the matching invocation's display fields within this turn. Does not add a transcript row. */
+{
+  type: "tool_update";
+  traceId: number;
+  name: string;
+  summary?: string;
+  details?: ToolCallDetail[];
+  nestedToolNames?: string[];
 } |
 /**
  * A structured clarifying question. Clients MUST render the options as
@@ -1086,4 +1097,4 @@ declare function threadTitleEvent(state: {
 }): ThreadTitleEvent;
 //#endregion
 export { ColorControl as A, valuesEqual as B, ParsedViewText as C, ViewSpec as D, ViewComponent as E, SelectControl as F, parseQuestionBlock as G, QuestionItem as H, SliderControl as I, ChatTitleMessage as J, CHAT_TITLE_MAX_LENGTH as K, initialControlValues as L, ControlValues as M, ControlsSpec as N, parseViewBlock as O, ParsedControlsText as P, truncateChatTitle as Q, parseControlsBlock as R, threadTitleEvent as S, VIEW_PROMPT as T, QuestionSpec as U, ParsedQuestionText as V, formatQuestionAnswers as W, normalizeChatTitle as X, fallbackChatTitle as Y, toChatTitleMessages as Z, ThreadTitleEvent as _, BackgroundAgentStatus as a, ToolTaskMetadata as b, ChatStreamEvent as c, McpElicitation as d, McpElicitationAction as f, PendingMessage as g, PROTOCOL_VERSION as h, BackgroundAgentProgress as i, Control as j, validateViewSpec as k, CompactionPhase as l, MediaAttachment as m, AttachmentRef as n, BlockErrorReason as o, McpServerStatus as p, CHAT_TITLE_RECENT_MESSAGE_LIMIT as q, BackgroundAgent as r, ChatEventOf as s, AbortReason as t, CompactionTrigger as u, ToolCallDetail as v, VIEW_CATALOG as w, isTerminalEvent as x, ToolPlanItem as y, validateControls as z };
-//# sourceMappingURL=events-BAC7rbM-.d.ts.map
+//# sourceMappingURL=events-BSioNga2.d.ts.map

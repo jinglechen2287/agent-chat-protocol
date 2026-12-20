@@ -1,4 +1,4 @@
-import { A as BLOCK_KINDS, B as isTerminalEvent, C as isFiniteNumber, D as isRecord, E as isPositiveIndex, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, J as truncateChatTitle, O as memberOf, S as hasText, T as isNonEmptyString, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, c as VIEW_PROMPT, d as validateViewSpec, f as initialControlValues, g as formatQuestionAnswers, h as valuesEqual, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, p as parseControlsBlock, q as toChatTitleMessages, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as validateViewComponent, v as validateQuestionItem, w as isIndex, x as hasOwn, y as validateQuestionList, z as PROTOCOL_VERSION } from "./html-CVyyjhF9.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, C as isFiniteNumber, D as isRecord, E as isPositiveIndex, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, J as truncateChatTitle, O as memberOf, S as hasText, T as isNonEmptyString, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, c as VIEW_PROMPT, d as validateViewSpec, f as initialControlValues, g as formatQuestionAnswers, h as valuesEqual, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, p as parseControlsBlock, q as toChatTitleMessages, r as parseHtmlFrameMessage, s as VIEW_CATALOG, t as HTML_SEND_MAX, u as validateViewComponent, v as validateQuestionItem, w as isIndex, x as hasOwn, y as validateQuestionList, z as PROTOCOL_VERSION } from "./html-BAEnj2mV.js";
 //#region src/decode.ts
 const isBackgroundAgentStatus = memberOf({
 	pending: true,
@@ -38,6 +38,13 @@ const isCompactionTrigger = memberOf({
 });
 const isBlockErrorReason = memberOf({ too_large: true });
 const isBlockEndForm = memberOf({ text: true });
+function toolFields({ summary, details, nestedToolNames }) {
+	return definedProps({
+		summary: typeof summary === "string" ? summary : void 0,
+		details: isToolCallDetails(details) ? details : void 0,
+		nestedToolNames: Array.isArray(nestedToolNames) && nestedToolNames.every(hasText) ? nestedToolNames : void 0
+	});
+}
 const DECODERS = {
 	session_started: ({ sessionId, protocolVersion }) => {
 		if (typeof sessionId !== "string") return null;
@@ -72,19 +79,25 @@ const DECODERS = {
 		index,
 		delta
 	} : null,
-	tool_use: ({ name, summary, details, task, plan }) => {
+	tool_use: ({ name, traceId, task, plan, ...rest }) => {
 		if (typeof name !== "string") return null;
 		return {
 			type: "tool_use",
 			name,
+			...toolFields(rest),
 			...definedProps({
-				summary: typeof summary === "string" ? summary : void 0,
-				details: isToolCallDetails(details) ? details : void 0,
+				traceId: isPositiveIndex(traceId) ? traceId : void 0,
 				task: decodeToolTask(task),
 				plan: toolPlanItems(plan)
 			})
 		};
 	},
+	tool_update: ({ traceId, name, ...rest }) => isPositiveIndex(traceId) && hasText(name) ? {
+		type: "tool_update",
+		traceId,
+		name,
+		...toolFields(rest)
+	} : null,
 	question: (d) => {
 		const first = validateQuestionItem(d);
 		if (!first) return null;

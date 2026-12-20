@@ -156,23 +156,24 @@ describe("toolCallDetails", () => {
   it.each(["file_change", "fileChange"])(
     "expands Codex %s batches on Edit",
     (type) => {
-      expect(
-        toolCallDetails({
-          name: "Edit",
-          input: {
-            type,
-            changes: [
-              { kind: "update", path: "a.ts" },
-              { kind: "add", path: "b.ts" },
-              { kind: "delete", path: "c.ts" },
-            ],
-          },
-        }),
-      ).toEqual([
+      const changes = [
+        { kind: "update", path: "a.ts" },
+        { kind: "add", path: "b.ts" },
+        { kind: "delete", path: "c.ts" },
+      ];
+      const batch = toolCallDetails({ name: "Edit", input: { type, changes } });
+      expect(batch).toEqual([
         { label: "Modified file", value: "a.ts" },
         { label: "Added file", value: "b.ts" },
         { label: "Deleted file", value: "c.ts" },
       ]);
+      // A repeated input path must keep the specific change kind from the batch.
+      for (const change of changes) {
+        const input = { type, changes: [change] };
+        const expected = batch.filter(row => row.value === change.path);
+        expect(toolCallDetails({ name: "Edit", input })).toEqual(expected);
+        expect(toolCallDetails({ name: "Edit", input: { ...input, path: change.path } })).toEqual(expected);
+      }
     },
   );
 
@@ -275,4 +276,11 @@ describe("OpenCode tool calls", () => {
       { label: "Agent", value: "general" },
     ]);
   });
+});
+
+it("uses original command line breaks and keeps each edited path once", () => {
+  const command = "pwd\nls";
+  expect(toolCallDetails({ name: "Bash", input: { CommandLine: command }, summary: "pwd ls" })[0]?.value).toBe(command);
+  const filePaths = ["a.ts", "b.ts"];
+  expect(toolCallDetails({ name: "Edit", input: { path: "a.ts" }, filePaths }).map(row => row.value)).toEqual(filePaths);
 });

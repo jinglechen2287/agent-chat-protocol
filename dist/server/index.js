@@ -1,4 +1,4 @@
-import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-CVyyjhF9.js";
+import { A as BLOCK_KINDS, B as isTerminalEvent, D as isRecord, E as isPositiveIndex, F as findLine, G as normalizeChatTitle, H as CHAT_TITLE_MAX_LENGTH, I as openingFence, J as truncateChatTitle, K as stripCodeFence, L as utf8Length, M as closingLine, N as fenceInfo, P as findClosingLine, R as withoutBlocks, U as CHAT_TITLE_RECENT_MESSAGE_LIMIT, V as threadTitleEvent, W as fallbackChatTitle, _ as parseQuestionBlock, a as parseProposedPlan, b as definedProps, i as decodePlan, j as closedBody, k as parseJson, l as parseViewBlock, m as validateControls, n as parseHtmlBlock, o as planTag, p as parseControlsBlock, q as toChatTitleMessages, u as validateViewComponent, x as hasOwn } from "../html-BAEnj2mV.js";
 import * as z from "zod";
 //#region src/server/tool-details.ts
 function text(value) {
@@ -73,7 +73,7 @@ const AGENT_TOOL = {
 const TOOLS = {
 	Bash: {
 		fallback: "Command",
-		fields: [key("Command", "command"), key("Description", "description")]
+		fields: [firstKey("Command", "command", "CommandLine", "command_line", "commandLine"), key("Description", "description")]
 	},
 	Read: FILE_TOOL,
 	Edit: FILE_TOOL,
@@ -112,9 +112,17 @@ const TOOLS = {
 			["Status", (input) => displayStatus(input.status)]
 		]
 	},
+	manage_task: {
+		fallback: "Action",
+		fields: [key("Action", "Action")]
+	},
+	TaskStop: {
+		fallback: "Action",
+		fields: [key("Action", "Action"), key("Task ID", "task_id")]
+	},
 	Skill: {
 		fallback: "Skill",
-		fields: [key("Skill", "skill"), key("Arguments", "args")]
+		fields: [firstKey("Skill", "skill", "id"), key("Arguments", "args")]
 	}
 };
 /**
@@ -125,17 +133,22 @@ function toolCallDetails(info) {
 	const input = info.input;
 	const tool = hasOwn(TOOLS, info.name) ? TOOLS[info.name] : void 0;
 	const details = [];
+	const editPaths = info.name === "Edit" ? /* @__PURE__ */ new Set() : void 0;
 	const add = (row) => {
-		if (row) details.push(row);
+		if (!row || editPaths?.has(row.value)) return;
+		editPaths?.add(row.value);
+		details.push(row);
 	};
 	for (const planItem of info.planItems ?? []) {
 		const status = displayStatus(planItem.status);
 		if (status) add(detail(status, planItem.text));
 	}
 	if (input) {
-		if (info.name === "Edit") details.push(...codexFileChanges(input));
+		if (editPaths) codexFileChanges(input).forEach(add);
 		for (const [label, read] of tool?.fields ?? []) add(detail(label, read(input)));
 	}
+	if (editPaths) for (const path of info.filePaths ?? []) add(detail("File", path));
+	for (const name of info.nestedToolNames ?? []) add(detail("Tool", name));
 	if (details.length === 0) add(detail(tool?.fallback ?? "Details", info.summary));
 	return details;
 }
@@ -608,7 +621,7 @@ function createChatEventBridge(emit, options = {}) {
 		emit({
 			type: "session_started",
 			sessionId,
-			protocolVersion: 22
+			protocolVersion: 23
 		});
 	};
 	const emitTerminal = (ev) => {
@@ -765,7 +778,7 @@ function createChatEventBridge(emit, options = {}) {
 		textStream.reset();
 		messageIndex += 1;
 	};
-	const tasks = createTaskCallTracker((info, task) => {
+	const projectedTool = (info) => {
 		let custom;
 		if (options.formatToolUse) try {
 			custom = options.formatToolUse(info);
@@ -774,12 +787,21 @@ function createChatEventBridge(emit, options = {}) {
 		}
 		const summary = custom?.summary ?? info.summary;
 		const details = Array.isArray(custom?.details) ? custom.details : toolCallDetails(info);
-		emit({
-			type: "tool_use",
+		return {
 			name: info.name,
 			...definedProps({
 				summary,
-				details: details.length > 0 ? details : void 0,
+				details: details.length ? details : void 0,
+				nestedToolNames: info.nestedToolNames
+			})
+		};
+	};
+	const tasks = createTaskCallTracker((info, task) => {
+		emit({
+			type: "tool_use",
+			...projectedTool(info),
+			...definedProps({
+				traceId: info.traceId,
 				task,
 				plan: info.planItems && info.planItems.length > 0 ? info.planItems : void 0
 			})
@@ -855,7 +877,15 @@ function createChatEventBridge(emit, options = {}) {
 				flushThinking();
 				tasks.toolUse(info);
 			}),
-			onToolResult: live(tasks.toolResult),
+			onToolResult: live((result) => {
+				tasks.toolResult(result);
+				const use = result.refinedUse;
+				if (use?.traceId !== void 0) emit({
+					type: "tool_update",
+					traceId: use.traceId,
+					...projectedTool(use)
+				});
+			}),
 			onBackgroundAgentUpdate: live((agent) => {
 				emit({
 					type: "background_agent_updated",

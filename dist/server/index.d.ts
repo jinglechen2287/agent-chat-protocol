@@ -1,4 +1,4 @@
-import { J as ChatTitleMessage, K as CHAT_TITLE_MAX_LENGTH, N as ControlsSpec, Q as truncateChatTitle, S as threadTitleEvent, X as normalizeChatTitle, Y as fallbackChatTitle, Z as toChatTitleMessages, _ as ThreadTitleEvent, b as ToolTaskMetadata, c as ChatStreamEvent, q as CHAT_TITLE_RECENT_MESSAGE_LIMIT, r as BackgroundAgent, v as ToolCallDetail } from "../events-BAC7rbM-.js";
+import { J as ChatTitleMessage, K as CHAT_TITLE_MAX_LENGTH, N as ControlsSpec, Q as truncateChatTitle, S as threadTitleEvent, X as normalizeChatTitle, Y as fallbackChatTitle, Z as toChatTitleMessages, _ as ThreadTitleEvent, b as ToolTaskMetadata, c as ChatStreamEvent, q as CHAT_TITLE_RECENT_MESSAGE_LIMIT, r as BackgroundAgent, v as ToolCallDetail } from "../events-BSioNga2.js";
 import { AgentCallbacks, ToolUseInfo } from "agent-cli-runner";
 //#region src/server/registered-blocks.d.ts
 /** One block kind a host registers. */
@@ -43,7 +43,7 @@ interface ChatEventBridgeOptions {
   /** The clock reasoning steps are timed by, in ms since the epoch. Default `Date.now`. */
   now?: () => number;
 }
-/** Optional per-call formatter for `tool_use` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
+/** Optional per-call formatter for `tool_use` and `tool_update` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
 type ToolUseFormatter = (info: ToolUseInfo) => {
   summary?: string;
   details?: ToolCallDetail[];

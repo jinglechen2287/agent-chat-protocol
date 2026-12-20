@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#c2b35089aa1ae5617eb04661192a62605c26c5e4",
+    "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#32a877b95b759b0f68519adfc6e533504bb5d9d8",
     "tsdown": "^0.22.9",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

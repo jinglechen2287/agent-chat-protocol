@@ -101,7 +101,7 @@ const AGENT_TOOL: ToolShape = {
 /** Every tool with curated rows. Any other tool shows its summary under
  * "Details". */
 const TOOLS: Record<string, ToolShape> = {
-  Bash: { fallback: "Command", fields: [key("Command", "command"), key("Description", "description")] },
+  Bash: { fallback: "Command", fields: [firstKey("Command", "command", "CommandLine", "command_line", "commandLine"), key("Description", "description")] },
   Read: FILE_TOOL,
   Edit: FILE_TOOL,
   MultiEdit: FILE_TOOL,
@@ -129,7 +129,9 @@ const TOOLS: Record<string, ToolShape> = {
     fallback: "Task",
     fields: [key("Task", "subject"), key("Task ID", "taskId"), ["Status", (input) => displayStatus(input.status)]],
   },
-  Skill: { fallback: "Skill", fields: [key("Skill", "skill"), key("Arguments", "args")] },
+  manage_task: { fallback: "Action", fields: [key("Action", "Action")] },
+  TaskStop: { fallback: "Action", fields: [key("Action", "Action"), key("Task ID", "task_id")] },
+  Skill: { fallback: "Skill", fields: [firstKey("Skill", "skill", "id"), key("Arguments", "args")] },
 };
 
 /**
@@ -141,8 +143,12 @@ export function toolCallDetails(info: ToolUseInfo): ToolCallDetail[] {
   // Own keys only: a tool named "constructor" must not find Object's member.
   const tool = hasOwn(TOOLS, info.name) ? TOOLS[info.name] : undefined;
   const details: ToolCallDetail[] = [];
+  // Keep the first label for a file. A typed change precedes a generic path for the same edit.
+  const editPaths = info.name === "Edit" ? new Set<string>() : undefined;
   const add = (row: ToolCallDetail | undefined): void => {
-    if (row) details.push(row);
+    if (!row || editPaths?.has(row.value)) return;
+    editPaths?.add(row.value);
+    details.push(row);
   };
 
   for (const planItem of info.planItems ?? []) {
@@ -151,10 +157,14 @@ export function toolCallDetails(info: ToolUseInfo): ToolCallDetail[] {
   }
 
   if (input) {
-    if (info.name === "Edit") details.push(...codexFileChanges(input));
+    if (editPaths) codexFileChanges(input).forEach(add);
     for (const [label, read] of tool?.fields ?? []) add(detail(label, read(input)));
   }
 
+  if (editPaths) {
+    for (const path of info.filePaths ?? []) add(detail("File", path));
+  }
+  for (const name of info.nestedToolNames ?? []) add(detail("Tool", name));
   if (details.length === 0) add(detail(tool?.fallback ?? "Details", info.summary));
   return details;
 }

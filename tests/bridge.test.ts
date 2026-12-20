@@ -24,7 +24,7 @@ describe("createChatEventBridge", () => {
     const { events, emit } = collect();
     createChatEventBridge(emit, { presetSessionId: "pre-1" });
     expect(events).toEqual([session("pre-1")]);
-    expect(PROTOCOL_VERSION).toBe(22);
+    expect(PROTOCOL_VERSION).toBe(23);
   });
 
   it("emits a form question that survives encoding and decoding unchanged", () => {
@@ -1241,4 +1241,30 @@ describe("formatToolUse hook", () => {
       },
     ]);
   });
+});
+
+it("round trips refinements with the same projection as initial tool uses", () => {
+  const { events, emit } = collect();
+  const { callbacks } = createChatEventBridge(emit);
+  const nestedToolNames = ["mcp__demo__check", "mcp__demo__list"];
+  callbacks.onToolUse?.({ name: "execute", traceId: 1, callId: "e" });
+  callbacks.onToolResult?.({ callId: "e", content: {}, refinedUse: { name: "ExecuteBatch", traceId: 1, nestedToolNames } });
+  const decoded = events.map(e => mapSseToChatEvent(parseSseBuffer(encodeChatEvent(e)).events[0]!));
+  expect(decoded).toMatchObject([{ type: "tool_use", traceId: 1 }, {
+    type: "tool_update", traceId: 1, nestedToolNames, details: nestedToolNames.map(value => ({ value })),
+  }]);
+});
+
+it("keeps usable tool fields when nested metadata is malformed", () => {
+  const event = mapSseToChatEvent({ event: "tool_use", data: { name: "execute", nestedToolNames: ["mcp__demo__ping", 5] } });
+  expect(event).toEqual({ type: "tool_use", name: "execute" });
+});
+
+it("applies the configured tool formatter to the refined identity", () => {
+  const { events, emit } = collect();
+  const { callbacks } = createChatEventBridge(emit, { formatToolUse: info => ({ summary: info.name }) });
+  callbacks.onToolUse?.({ name: "execute", traceId: 1, callId: "e" });
+  const name = "mcp__demo__check";
+  callbacks.onToolResult?.({ callId: "e", content: {}, refinedUse: { name, traceId: 1 } });
+  expect(events.at(-1)).toMatchObject({ type: "tool_update", name, summary: name });
 });

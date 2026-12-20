@@ -66,7 +66,7 @@ export interface ChatEventBridgeOptions {
   now?: () => number;
 }
 
-/** Optional per-call formatter for `tool_use` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
+/** Optional per-call formatter for `tool_use` and `tool_update` events. Return `undefined` (or omit a field) to fall back to the built-in projection; return `details: []` to suppress details. */
 export type ToolUseFormatter = (info: ToolUseInfo) => { summary?: string; details?: ToolCallDetail[] } | undefined;
 
 /** A reasoning phase under way. */
@@ -252,7 +252,7 @@ export function createChatEventBridge(
     messageIndex += 1;
   };
 
-  const tasks = createTaskCallTracker((info: ToolUseInfo, task: ToolTaskMetadata | undefined) => {
+  const projectedTool = (info: ToolUseInfo) => {
     let custom: ReturnType<ToolUseFormatter>;
     if (options.formatToolUse) {
       try {
@@ -263,12 +263,18 @@ export function createChatEventBridge(
     }
     const summary = custom?.summary ?? info.summary;
     const details = Array.isArray(custom?.details) ? custom.details : toolCallDetails(info);
+    return {
+      name: info.name,
+      ...definedProps({ summary, details: details.length ? details : undefined, nestedToolNames: info.nestedToolNames }),
+    };
+  };
+
+  const tasks = createTaskCallTracker((info: ToolUseInfo, task: ToolTaskMetadata | undefined) => {
     emit({
       type: "tool_use",
-      name: info.name,
+      ...projectedTool(info),
       ...definedProps({
-        summary,
-        details: details.length > 0 ? details : undefined,
+        traceId: info.traceId,
         task,
         plan: info.planItems && info.planItems.length > 0 ? info.planItems : undefined,
       }),
@@ -345,7 +351,11 @@ export function createChatEventBridge(
         flushThinking();
         tasks.toolUse(info);
       }),
-      onToolResult: live(tasks.toolResult),
+      onToolResult: live((result) => {
+        tasks.toolResult(result);
+        const use = result.refinedUse;
+        if (use?.traceId !== undefined) emit({ type: "tool_update", traceId: use.traceId, ...projectedTool(use) });
+      }),
       onBackgroundAgentUpdate: live((agent: BackgroundAgent) => {
         emit({ type: "background_agent_updated", agent });
       }),

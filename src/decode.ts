@@ -69,6 +69,14 @@ const isCompactionTrigger = memberOf<CompactionTrigger>({ manual: true, auto: tr
 const isBlockErrorReason = memberOf<BlockErrorReason>({ too_large: true });
 const isBlockEndForm = memberOf<ChatEventOf<"block_end">["as"]>({ text: true });
 
+function toolFields({ summary, details, nestedToolNames }: Payload) {
+  return definedProps({
+    summary: typeof summary === "string" ? summary : undefined,
+    details: isToolCallDetails(details) ? details : undefined,
+    nestedToolNames: Array.isArray(nestedToolNames) && nestedToolNames.every(hasText) ? nestedToolNames : undefined,
+  });
+}
+
 const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
   session_started: ({ sessionId, protocolVersion }) => {
     if (typeof sessionId !== "string") return null;
@@ -101,19 +109,22 @@ const DECODERS: { [K in EventType]: (d: Payload) => ChatEventOf<K> | null } = {
     isIndex(index) && typeof delta === "string"
       ? { type: "thinking_delta", index, delta }
       : null,
-  tool_use: ({ name, summary, details, task, plan }) => {
+  tool_use: ({ name, traceId, task, plan, ...rest }) => {
     if (typeof name !== "string") return null;
     return {
       type: "tool_use",
       name,
+      ...toolFields(rest),
       ...definedProps({
-        summary: typeof summary === "string" ? summary : undefined,
-        details: isToolCallDetails(details) ? details : undefined,
+        traceId: isPositiveIndex(traceId) ? traceId : undefined,
         task: decodeToolTask(task),
         plan: toolPlanItems(plan),
       }),
     };
   },
+  tool_update: ({ traceId, name, ...rest }) => isPositiveIndex(traceId) && hasText(name)
+    ? { type: "tool_update", traceId, name, ...toolFields(rest) }
+    : null,
   question: (d) => {
     // The question block's own rules: the first question must hold, and a
     // malformed `questions` list is dropped while the question is kept.

@@ -15,7 +15,7 @@ import type { ViewComponent, ViewSpec } from "./view";
  * Version of this event contract. Servers include it on `session_started` so
  * clients replaying buffered events across a deploy can detect skew.
  */
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 
 /** A small provider-normalized value shown inside an expanded tool-call row,
  * e.g. `{ label: "Command", value: "bun test" }`. */
@@ -211,11 +211,22 @@ export type ChatStreamEvent =
    */
   | {
       type: "tool_use";
+      traceId?: number;
+      nestedToolNames?: string[];
       name: string;
       summary?: string;
       details?: ToolCallDetail[];
       task?: ToolTaskMetadata;
       plan?: ToolPlanItem[];
+    }
+  /** Replace the matching invocation's display fields within this turn. Does not add a transcript row. */
+  | {
+      type: "tool_update";
+      traceId: number;
+      name: string;
+      summary?: string;
+      details?: ToolCallDetail[];
+      nestedToolNames?: string[];
     }
   /**
    * A structured clarifying question. Clients MUST render the options as
