@@ -2,7 +2,7 @@
 
 A framework-agnostic contract for rendering an agent turn as a live, interactive chat: the streaming event grammar, the SSE codec, the generative-UI vocabulary, and the rendering rules that make them mean something.
 
-Sits between [`agent-cli-runner`](https://github.com/jinglechen2287/agent-cli-runner) (spawns the Claude Code, Codex, agy and OpenCode CLIs and streams callbacks) and each app's own rendering layer. Multiple frontends — a SolidJS studio, a React phone app, a Telegram bot — implement this one contract and deliver the same chat UX without re-deriving the protocol.
+Sits between [`agent-cli-runner`](https://github.com/jinglechen2287/agent-cli-runner) (runs the agent CLIs and streams callbacks) and each app's own rendering layer. Multiple frontends — a SolidJS studio, a React phone app, a Telegram bot — implement this one contract and deliver the same chat UX without re-deriving the protocol.
 
 ```
 Layer 3 — Rendering (per app: SolidJS / React / bot — not in this package)
@@ -251,13 +251,7 @@ With no `blocks`, the bridge keeps the reader it had before registered kinds: ea
 
 ## Thread titles
 
-`createThreadTitleGenerator` provides one shared, opt-in policy for apps that
-use the Claude Code, Codex, agy and OpenCode CLI stack: Claude uses `haiku`, Codex uses
-`gpt-5.6-luna`, agy uses `gemini-4-hydrogen`, and OpenCode uses `default`, the model OpenCode itself is set to. Every run asks for low effort, in an
-isolated run. The helper owns the
-prompt, bounded input, normalization, and heuristic fallback; the app injects
-its runner so this package never starts a process or triggers billable work by
-itself.
+The optional `createThreadTitleGenerator` asks the app's runner for an isolated, low-effort turn. Claude uses `haiku`, Codex uses `gpt-5.6-luna`, and agy uses `gemini-4-hydrogen`. OpenCode and Grok Build use `default` so each CLI chooses its configured model. If the host cannot isolate a title request, it can return a failed run and the generator will use its local fallback.
 
 A thread is named once and then left alone, the way ChatGPT and Claude title
 their chats:
@@ -323,7 +317,7 @@ message kinds (a plan contributes its markdown) and pass `{role, text}` pairs.
 
 - **Types + functions, not a framework.** No view layer ships here; rendering is Layer 3, per app.
 - **One runtime dependency: `zod`**, used for spec validation in both entries. `agent-cli-runner` is a (type-only) peer of the server entry.
-- **Provider-neutral wire contract.** Stream events carry no Claude-, Codex-, agy- or OpenCode-specific shape. The optional server title helper deliberately centralizes the shared CLI model policy behind an injected runner.
+- **Provider-neutral wire contract.** All providers use the same stream events. The optional title helper chooses a model for each provider and calls the app's runner.
 - **Strict ESM**, built with tsdown; `dist/` committed for `github:` installs.
 
 ## Migrating to 0.9.0

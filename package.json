@@ -42,7 +42,8 @@
     "claude",
     "codex",
     "agy",
-    "opencode"
+    "opencode",
+    "grok"
   ],
   "license": "MIT",
   "peerDependencies": {
@@ -55,7 +56,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#32a877b95b759b0f68519adfc6e533504bb5d9d8",
+    "agent-cli-runner": "github:jinglechen2287/agent-cli-runner#e1fd9d480848f357dd1f29d171079b2cc5e21235",
     "tsdown": "^0.22.9",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

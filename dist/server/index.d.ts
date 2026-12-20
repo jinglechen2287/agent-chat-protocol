@@ -118,6 +118,7 @@ declare const CHAT_TITLE_MODELS: {
   readonly codex: "gpt-5.6-luna";
   readonly agy: "gemini-4-hydrogen";
   readonly opencode: "default";
+  readonly grok: "default";
 };
 type ChatTitleProvider = keyof typeof CHAT_TITLE_MODELS;
 type ChatTitleSource = "model" | "fallback";

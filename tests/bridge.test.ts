@@ -1268,3 +1268,17 @@ it("applies the configured tool formatter to the refined identity", () => {
   callbacks.onToolResult?.({ callId: "e", content: {}, refinedUse: { name, traceId: 1 } });
   expect(events.at(-1)).toMatchObject({ type: "tool_update", name, summary: name });
 });
+
+it("projects Cursor ACP tool identities and late edit locations on wire 23", () => {
+  const { events, emit } = collect();
+  const { callbacks } = createChatEventBridge(emit);
+  callbacks.onToolUse?.({ callId: "call-1", name: "mcp__merlo__list_threads" });
+  callbacks.onToolUse?.({ callId: "call-2", traceId: 1, name: "Edit" });
+  callbacks.onToolResult?.({ callId: "call-2", content: {}, refinedUse: { name: "Edit", traceId: 1, filePaths: ["a.ts", "b.ts"] } });
+  const decoded = events.map(event => mapSseToChatEvent(parseSseBuffer(encodeChatEvent(event)).events[0]!));
+  expect(decoded).toMatchObject([
+    { type: "tool_use", name: "mcp__merlo__list_threads" },
+    { type: "tool_use", name: "Edit", traceId: 1 },
+    { type: "tool_update", name: "Edit", traceId: 1, details: [{ value: "a.ts" }, { value: "b.ts" }] },
+  ]);
+});
